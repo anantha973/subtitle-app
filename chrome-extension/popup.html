@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Untertitel Studio</title>
+    <style>
+      :root {
+        --bg: #0a0c10;
+        --surface: #11151c;
+        --border: rgba(255, 255, 255, 0.09);
+        --text-primary: #f4f6fa;
+        --text-secondary: #a3b1c6;
+        --text-muted: #6e7c91;
+        --accent: #3b82f6;
+        --accent-hover: #2563eb;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        width: 320px;
+        background: var(--bg);
+        color: var(--text-primary);
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        padding: 16px;
+      }
+
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-bottom: 12px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .brand {
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+
+      .endpoint {
+        font-family: "SF Mono", ui-monospace, Menlo, monospace;
+        font-size: 11px;
+        color: var(--text-muted);
+      }
+
+      .status-panel {
+        margin-top: 14px;
+        padding: 12px;
+        border-radius: 10px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+      }
+
+      .status-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: #64748b;
+        flex-shrink: 0;
+      }
+
+      .dot.listening {
+        background: #10b981;
+      }
+
+      .dot.transcribing,
+      .dot.loading {
+        background: #f59e0b;
+      }
+
+      .dot.offline {
+        background: #ef4444;
+      }
+
+      .status-label {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .status-detail {
+        margin: 5px 0 0;
+        font-size: 12px;
+        line-height: 1.45;
+        color: var(--text-secondary);
+      }
+
+      .offline-hint {
+        display: none;
+        margin-top: 10px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: rgba(239, 68, 68, 0.1);
+        border: 1px solid rgba(239, 68, 68, 0.28);
+        font-size: 11px;
+        line-height: 1.45;
+        color: #fecaca;
+      }
+
+      .offline-hint.visible {
+        display: block;
+      }
+
+      .offline-hint code {
+        font-family: "SF Mono", ui-monospace, Menlo, monospace;
+        color: #ffffff;
+      }
+
+      .error-box {
+        display: none;
+        margin-top: 10px;
+        padding: 9px 10px;
+        border-radius: 8px;
+        background: rgba(239, 68, 68, 0.12);
+        border: 1px solid rgba(239, 68, 68, 0.3);
+        color: #fecaca;
+        font-size: 12px;
+        line-height: 1.4;
+      }
+
+      .error-box.visible {
+        display: block;
+      }
+
+      .actions {
+        margin-top: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      button {
+        width: 100%;
+        border: none;
+        border-radius: 9px;
+        padding: 10px 14px;
+        font-family: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+      }
+
+      button:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
+      .btn-primary {
+        background: var(--accent);
+        color: #ffffff;
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        background: var(--accent-hover);
+      }
+
+      .btn-danger {
+        background: rgba(239, 68, 68, 0.16);
+        color: #fca5a5;
+        border: 1px solid rgba(239, 68, 68, 0.36);
+      }
+
+      .btn-danger:hover:not(:disabled) {
+        background: rgba(239, 68, 68, 0.24);
+      }
+
+      .btn-secondary {
+        background: var(--surface);
+        color: var(--text-primary);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+      }
+
+      .btn-secondary:hover:not(:disabled) {
+        background: #171c26;
+      }
+
+      .footer-note {
+        margin-top: 12px;
+        font-size: 11px;
+        color: var(--text-muted);
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="header">
+      <span class="brand">Untertitel Studio</span>
+      <span class="endpoint">127.0.0.1:8765</span>
+    </header>
+
+    <section class="status-panel">
+      <div class="status-row">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusLabel" class="status-label">Checking local server...</span>
+      </div>
+      <p id="statusDetail" class="status-detail">100% local German → English subtitles</p>
+      <div id="offlineHint" class="offline-hint">
+        Server unreachable. Start your local backend first: <code>python server.py</code>
+      </div>
+    </section>
+
+    <div id="errorBox" class="error-box" role="alert"></div>
+
+    <div class="actions">
+      <button id="toggleBtn" class="btn-primary" type="button">Start Subtitles</button>
+      <button id="sidePanelBtn" class="btn-secondary" type="button">
+        Open Transcript Side Panel
+      </button>
+    </div>
+
+    <div class="footer-note">Tab audio stays audible · Zero cloud APIs</div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

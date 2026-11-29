@@ -1,6 +1,6 @@
 export interface ZipEntry {
   path: string;
-  content: string;
+  content: string | Uint8Array;
 }
 
 const crcTable = (() => {
@@ -21,6 +21,19 @@ function crc32(bytes: Uint8Array): number {
     crc = crcTable[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
   }
   return (crc ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * Decodes a base64 data URI (e.g., from Vite ?inline PNG import) into raw bytes.
+ */
+export function dataUriToBytes(dataUri: string): Uint8Array<ArrayBuffer> {
+  const base64 = dataUri.includes(",") ? dataUri.split(",")[1] : dataUri;
+  const binary = atob(base64);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
 }
 
 /**
@@ -48,7 +61,8 @@ export function buildZipBlob(entries: ZipEntry[]): Blob {
     const nameBytes = new Uint8Array(new ArrayBuffer(rawName.byteLength));
     nameBytes.set(rawName);
 
-    const rawData = encoder.encode(entry.content);
+    const rawData =
+      typeof entry.content === "string" ? encoder.encode(entry.content) : entry.content;
     const dataBytes = new Uint8Array(new ArrayBuffer(rawData.byteLength));
     dataBytes.set(rawData);
 
