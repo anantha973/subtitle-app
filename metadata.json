@@ -1,0 +1,6 @@
+{
+  "name": "Untertitel Studio — Local DE→EN Live Subtitles",
+  "description": "100% local Apple Silicon German-to-English live subtitle server (Silero VAD, mlx-whisper, opus-mt-de-en), interactive Cinema Obsidian preview console, floating Document PiP overlay, and one-click project exporter.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

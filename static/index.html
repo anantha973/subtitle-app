@@ -1,0 +1,1183 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Untertitel Studio — Local DE → EN Live Subtitles</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..600;1,9..40,400&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #0a0c10;
+        --surface: #11151c;
+        --surface-elevated: #161b24;
+        --border: rgba(255, 255, 255, 0.08);
+        --border-strong: rgba(255, 255, 255, 0.14);
+        --text-primary: #f4f6fa;
+        --text-secondary: #a3b1c6;
+        --text-muted: #6e7c91;
+        --accent: #3b82f6;
+        --accent-hover: #2563eb;
+        --accent-soft: rgba(59, 130, 246, 0.14);
+        --emerald: #10b981;
+        --amber: #f59e0b;
+        --rose: #ef4444;
+        --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+        --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+        --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background-color: var(--bg);
+        color: var(--text-primary);
+        font-family: var(--font-body);
+        -webkit-font-smoothing: antialiased;
+        min-height: 100vh;
+      }
+
+      button {
+        font-family: inherit;
+        cursor: pointer;
+        border: none;
+        outline: none;
+      }
+
+      button:focus-visible {
+        box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+      }
+
+      .app-shell {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 0 24px 64px;
+      }
+
+      /* Top Bar */
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px;
+        padding: 20px 0;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .brand {
+        font-family: var(--font-display);
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        color: var(--text-primary);
+        white-space: nowrap;
+      }
+
+      .status-readout {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 13px;
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+
+      .status-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: var(--text-muted);
+        flex-shrink: 0;
+      }
+
+      .status-dot.listening {
+        background: var(--emerald);
+      }
+
+      .status-dot.transcribing,
+      .status-dot.loading {
+        background: var(--amber);
+      }
+
+      .status-dot.error {
+        background: var(--rose);
+      }
+
+      /* Launch Controls */
+      .hero-deck {
+        padding: 28px 0 24px;
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 24px;
+        align-items: end;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .hero-copy h1 {
+        font-family: var(--font-display);
+        font-size: 26px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        margin: 0 0 8px;
+        color: var(--text-primary);
+      }
+
+      .hero-copy p {
+        margin: 0;
+        font-size: 14px;
+        line-height: 1.55;
+        color: var(--text-secondary);
+        max-width: 62ch;
+      }
+
+      .hero-copy strong {
+        color: var(--text-primary);
+        font-weight: 600;
+      }
+
+      .action-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 10px 18px;
+        border-radius: 10px;
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+        transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+      }
+
+      .btn-primary {
+        background: var(--accent);
+        color: #ffffff;
+      }
+
+      .btn-primary:hover {
+        background: var(--accent-hover);
+      }
+
+      .btn-danger {
+        background: rgba(239, 68, 68, 0.14);
+        color: #fca5a5;
+        border: 1px solid rgba(239, 68, 68, 0.35);
+      }
+
+      .btn-danger:hover {
+        background: rgba(239, 68, 68, 0.22);
+      }
+
+      .btn-secondary {
+        background: var(--surface);
+        color: var(--text-primary);
+        border: 1px solid var(--border-strong);
+      }
+
+      .btn-secondary:hover {
+        background: var(--surface-elevated);
+      }
+
+      .btn-ghost {
+        background: transparent;
+        color: var(--text-secondary);
+        border: 1px solid var(--border);
+        padding: 7px 12px;
+        font-size: 12px;
+        border-radius: 8px;
+      }
+
+      .btn-ghost:hover {
+        color: var(--text-primary);
+        border-color: var(--border-strong);
+      }
+
+      .btn-ghost.active {
+        background: var(--accent-soft);
+        color: #93c5fd;
+        border-color: rgba(59, 130, 246, 0.4);
+      }
+
+      /* Error Banner */
+      .error-banner {
+        display: none;
+        margin-top: 16px;
+        padding: 12px 16px;
+        border-radius: 10px;
+        background: rgba(239, 68, 68, 0.1);
+        border: 1px solid rgba(239, 68, 68, 0.28);
+        color: #fecaca;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+
+      .error-banner.visible {
+        display: block;
+      }
+
+      /* Live Stage */
+      .stage-section {
+        margin-top: 24px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        overflow: hidden;
+      }
+
+      .stage-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 20px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .meter-cluster {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+
+      .level-track {
+        width: 112px;
+        height: 6px;
+        background: rgba(255, 255, 255, 0.07);
+        border-radius: 999px;
+        overflow: hidden;
+      }
+
+      .level-fill {
+        height: 100%;
+        width: 0%;
+        background: var(--accent);
+        border-radius: 999px;
+        transition: width 75ms linear;
+      }
+
+      .stage-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .stage-body {
+        min-height: 210px;
+        padding: 36px 28px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 16px;
+        background: radial-gradient(
+          circle at 50% 0%,
+          rgba(59, 130, 246, 0.06),
+          transparent 65%
+        );
+      }
+
+      .subtitle-entry {
+        transition: opacity 160ms ease, transform 160ms ease;
+      }
+
+      .subtitle-entry.history-dim {
+        opacity: 0.48;
+      }
+
+      .subtitle-de {
+        font-family: var(--font-display);
+        font-weight: 600;
+        color: var(--text-primary);
+        letter-spacing: 0.01em;
+        line-height: 1.35;
+        margin: 0;
+      }
+
+      .subtitle-en {
+        font-family: var(--font-body);
+        color: var(--text-secondary);
+        line-height: 1.45;
+        margin: 6px 0 0;
+        transition: filter 140ms ease, opacity 140ms ease;
+      }
+
+      .subtitle-en.blurred {
+        filter: blur(7px);
+        opacity: 0.65;
+        user-select: none;
+        cursor: pointer;
+      }
+
+      .subtitle-en.blurred:hover {
+        filter: blur(0px);
+        opacity: 1;
+      }
+
+      .stage-empty {
+        text-align: center;
+        color: var(--text-muted);
+        font-size: 14px;
+        line-height: 1.6;
+        padding: 16px 0;
+      }
+
+      .stage-empty strong {
+        display: block;
+        color: var(--text-secondary);
+        font-weight: 500;
+        margin-bottom: 4px;
+      }
+
+      /* Transcript Log */
+      .log-section {
+        margin-top: 24px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        overflow: hidden;
+      }
+
+      .log-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 14px 20px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .log-title-group {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+      }
+
+      .log-title {
+        font-family: var(--font-display);
+        font-size: 14px;
+        font-weight: 600;
+        margin: 0;
+      }
+
+      .log-meta {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        color: var(--text-muted);
+      }
+
+      .log-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .transcript-list {
+        max-height: 360px;
+        overflow-y: auto;
+        padding: 8px 0;
+      }
+
+      .transcript-row {
+        display: grid;
+        grid-template-columns: 74px 1fr 78px;
+        gap: 16px;
+        padding: 12px 20px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+        align-items: baseline;
+      }
+
+      .transcript-row:last-child {
+        border-bottom: none;
+      }
+
+      .transcript-time,
+      .transcript-latency {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        color: var(--text-muted);
+      }
+
+      .transcript-latency {
+        text-align: right;
+      }
+
+      .transcript-de {
+        font-family: var(--font-display);
+        font-size: 15px;
+        font-weight: 500;
+        color: var(--text-primary);
+        margin: 0 0 3px;
+      }
+
+      .transcript-en {
+        font-size: 14px;
+        color: var(--text-secondary);
+        margin: 0;
+      }
+
+      .transcript-empty {
+        padding: 40px 20px;
+        text-align: center;
+        font-size: 13px;
+        color: var(--text-muted);
+      }
+
+      .mono-meta {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+      }
+
+      @media (max-width: 760px) {
+        .hero-deck {
+          grid-template-columns: 1fr;
+        }
+        .transcript-row {
+          grid-template-columns: 1fr;
+          gap: 4px;
+        }
+        .transcript-latency {
+          text-align: left;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">Untertitel Studio</div>
+        <div class="status-readout" id="statusReadout">
+          <span class="status-dot" id="statusDot"></span>
+          <span id="statusText">Idle · Ready to capture</span>
+        </div>
+      </header>
+
+      <section class="hero-deck">
+        <div class="hero-copy">
+          <h1>Local German → English Live Subtitles</h1>
+          <p>
+            Click <strong>1. Capture Browser Tab Audio</strong>, pick your German anime or video
+            Chrome tab, and keep <strong>“Also share tab audio”</strong> checked. Audio stays
+            100% on your Mac (Silero VAD · mlx-whisper · opus-mt-de-en).
+          </p>
+        </div>
+        <div class="action-row">
+          <button id="captureBtn" class="btn btn-primary" type="button">
+            1. Capture Browser Tab Audio
+          </button>
+          <button id="pipBtn" class="btn btn-secondary" type="button">
+            2. Pop Out Floating Subtitle Window
+          </button>
+        </div>
+      </section>
+
+      <div id="errorBanner" class="error-banner" role="alert"></div>
+
+      <section class="stage-section" aria-label="Live subtitle stage">
+        <div class="stage-toolbar">
+          <div class="meter-cluster">
+            <span>Input Audio</span>
+            <div class="level-track" aria-hidden="true">
+              <div id="levelFill" class="level-fill"></div>
+            </div>
+            <span class="mono-meta" id="pcmMeta">16 kHz mono Int16</span>
+          </div>
+          <div class="stage-controls">
+            <button id="fontMinusBtn" class="btn-ghost" type="button" title="Decrease font size">
+              A−
+            </button>
+            <span class="mono-meta" id="fontSizeLabel" style="font-size: 12px; color: var(--text-muted); min-width: 38px; text-align: center;">24px</span>
+            <button id="fontPlusBtn" class="btn-ghost" type="button" title="Increase font size">
+              A+
+            </button>
+            <button id="historyToggleBtn" class="btn-ghost" type="button">
+              Last 5 Lines
+            </button>
+            <button id="blurToggleBtn" class="btn-ghost" type="button">
+              Blur English
+            </button>
+          </div>
+        </div>
+        <div id="stageBody" class="stage-body">
+          <div class="stage-empty">
+            <strong>Waiting for German speech</strong>
+            Start tab audio capture above, then open the floating Picture-in-Picture window to
+            watch subtitles over fullscreen video.
+          </div>
+        </div>
+      </section>
+
+      <section class="log-section" aria-label="Live transcript log">
+        <div class="log-header">
+          <div class="log-title-group">
+            <h2 class="log-title">Live Transcript</h2>
+            <span id="logCount" class="log-meta">0 lines</span>
+          </div>
+          <div class="log-actions">
+            <button id="copyBtn" class="btn-ghost" type="button">Copy Transcript</button>
+            <button id="clearBtn" class="btn-ghost" type="button">Clear</button>
+          </div>
+        </div>
+        <div id="transcriptList" class="transcript-list">
+          <div class="transcript-empty">
+            Captured German utterances and English translations will appear here with inference
+            latency.
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      (() => {
+        const TARGET_SAMPLE_RATE = 16000;
+        const CHUNK_SAMPLES = 512; // 32 ms frames matching Silero VAD
+
+        const state = {
+          capturing: false,
+          stream: null,
+          audioCtx: null,
+          workletNode: null,
+          ws: null,
+          pipWindow: null,
+          subtitles: [],
+          fontSize: 24,
+          showHistory5: false,
+          blurEnglish: false,
+        };
+
+        const els = {
+          captureBtn: document.getElementById("captureBtn"),
+          pipBtn: document.getElementById("pipBtn"),
+          errorBanner: document.getElementById("errorBanner"),
+          statusDot: document.getElementById("statusDot"),
+          statusText: document.getElementById("statusText"),
+          levelFill: document.getElementById("levelFill"),
+          pcmMeta: document.getElementById("pcmMeta"),
+          stageBody: document.getElementById("stageBody"),
+          fontMinusBtn: document.getElementById("fontMinusBtn"),
+          fontPlusBtn: document.getElementById("fontPlusBtn"),
+          fontSizeLabel: document.getElementById("fontSizeLabel"),
+          historyToggleBtn: document.getElementById("historyToggleBtn"),
+          blurToggleBtn: document.getElementById("blurToggleBtn"),
+          logCount: document.getElementById("logCount"),
+          transcriptList: document.getElementById("transcriptList"),
+          copyBtn: document.getElementById("copyBtn"),
+          clearBtn: document.getElementById("clearBtn"),
+        };
+
+        function showError(msg) {
+          els.errorBanner.textContent = msg;
+          els.errorBanner.classList.add("visible");
+          setStatus("error", msg);
+        }
+
+        function clearError() {
+          els.errorBanner.textContent = "";
+          els.errorBanner.classList.remove("visible");
+        }
+
+        function setStatus(kind, detail) {
+          els.statusDot.className = "status-dot " + (kind || "");
+          els.statusText.textContent = detail;
+          if (state.pipWindow && !state.pipWindow.closed) {
+            const pipDot = state.pipWindow.document.getElementById("pipStatusDot");
+            const pipTxt = state.pipWindow.document.getElementById("pipStatusText");
+            if (pipDot) pipDot.className = "pip-dot " + (kind || "");
+            if (pipTxt) pipTxt.textContent = detail;
+          }
+        }
+
+        function formatClock(date) {
+          return date.toTimeString().slice(0, 8);
+        }
+
+        function escapeHtml(str) {
+          return String(str)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+        }
+
+        // Inline AudioWorkletProcessor: downsamples browser sample rate -> 16 kHz mono Int16 PCM
+        const workletCode = `
+          class Pcm16kDownsamplerProcessor extends AudioWorkletProcessor {
+            constructor(options) {
+              super();
+              const opts = (options && options.processorOptions) || {};
+              this.targetRate = opts.targetSampleRate || 16000;
+              this.chunkSamples = opts.chunkSamples || 512;
+              this.ratio = sampleRate / this.targetRate;
+              this.phase = 0;
+              this.prevSample = 0;
+              this.outBuf = new Int16Array(this.chunkSamples);
+              this.outIdx = 0;
+              this.rmsAcc = 0;
+              this.rmsCount = 0;
+            }
+
+            process(inputs) {
+              const input = inputs[0];
+              if (!input || input.length === 0) return true;
+
+              const ch0 = input[0];
+              const ch1 = input.length > 1 ? input[1] : null;
+              const frames = ch0.length;
+
+              // Mix to mono float32
+              const mono = new Float32Array(frames);
+              for (let i = 0; i < frames; i++) {
+                const s = ch1 ? 0.5 * (ch0[i] + ch1[i]) : ch0[i];
+                mono[i] = s;
+                this.rmsAcc += s * s;
+                this.rmsCount += 1;
+              }
+
+              // Fractional linear-interpolation resampling with continuous phase
+              let pos = this.phase;
+              while (pos < frames) {
+                const idx = Math.floor(pos);
+                const frac = pos - idx;
+                const s0 = idx === 0 ? this.prevSample : mono[idx - 1];
+                const s1 = mono[idx];
+                const sample = s0 + (s1 - s0) * frac;
+                const clamped = Math.max(-1, Math.min(1, sample));
+                this.outBuf[this.outIdx++] = clamped < 0
+                  ? Math.round(clamped * 32768)
+                  : Math.round(clamped * 32767);
+
+                if (this.outIdx >= this.chunkSamples) {
+                  const copy = this.outBuf.buffer.slice(0);
+                  const rms = Math.sqrt(this.rmsAcc / Math.max(1, this.rmsCount));
+                  this.port.postMessage({ pcm: copy, rms }, [copy]);
+                  this.outIdx = 0;
+                  this.rmsAcc = 0;
+                  this.rmsCount = 0;
+                }
+                pos += this.ratio;
+              }
+
+              this.phase = pos - frames;
+              this.prevSample = frames > 0 ? mono[frames - 1] : this.prevSample;
+              return true;
+            }
+          }
+          registerProcessor("pcm16k-downsampler", Pcm16kDownsamplerProcessor);
+        `;
+
+        function buildSubtitleNodesHtml(items, fontSize, blurEnglish) {
+          if (items.length === 0) {
+            return `
+              <div class="stage-empty">
+                <strong>Waiting for German speech</strong>
+                Speak or play a German video tab to see live subtitles.
+              </div>
+            `;
+          }
+          const enSize = Math.max(13, Math.round(fontSize * 0.72));
+          return items
+            .map((item, idx) => {
+              const isLatest = idx === items.length - 1;
+              return `
+                <div class="subtitle-entry ${isLatest ? "" : "history-dim"}">
+                  <p class="subtitle-de" style="font-size: ${isLatest ? fontSize : Math.max(14, fontSize - 5)}px;">
+                    ${escapeHtml(item.de)}
+                  </p>
+                  <p class="subtitle-en ${blurEnglish ? "blurred" : ""}" style="font-size: ${isLatest ? enSize : Math.max(12, enSize - 3)}px;" title="${blurEnglish ? "Hover to reveal English translation" : ""}">
+                    ${escapeHtml(item.en)}
+                  </p>
+                </div>
+              `;
+            })
+            .join("");
+        }
+
+        function renderStageAndPip() {
+          const visible = state.showHistory5
+            ? state.subtitles.slice(-5)
+            : state.subtitles.slice(-1);
+
+          els.fontSizeLabel.textContent = state.fontSize + "px";
+          els.historyToggleBtn.classList.toggle("active", state.showHistory5);
+          els.blurToggleBtn.classList.toggle("active", state.blurEnglish);
+          els.stageBody.innerHTML = buildSubtitleNodesHtml(
+            visible,
+            state.fontSize,
+            state.blurEnglish
+          );
+
+          if (state.pipWindow && !state.pipWindow.closed) {
+            const doc = state.pipWindow.document;
+            const body = doc.getElementById("pipContent");
+            const histBtn = doc.getElementById("pipHistoryBtn");
+            const blurBtn = doc.getElementById("pipBlurBtn");
+            if (histBtn) histBtn.classList.toggle("active", state.showHistory5);
+            if (blurBtn) blurBtn.classList.toggle("active", state.blurEnglish);
+            if (body) {
+              body.innerHTML = buildSubtitleNodesHtml(
+                visible,
+                state.fontSize,
+                state.blurEnglish
+              );
+              body.scrollTop = body.scrollHeight;
+            }
+          }
+        }
+
+        function renderTranscriptLog() {
+          els.logCount.textContent =
+            state.subtitles.length + (state.subtitles.length === 1 ? " line" : " lines");
+
+          if (state.subtitles.length === 0) {
+            els.transcriptList.innerHTML = `
+              <div class="transcript-empty">
+                Captured German utterances and English translations will appear here with inference latency.
+              </div>
+            `;
+            return;
+          }
+
+          const nearBottom =
+            els.transcriptList.scrollHeight -
+              els.transcriptList.scrollTop -
+              els.transcriptList.clientHeight <
+            80;
+
+          els.transcriptList.innerHTML = state.subtitles
+            .map(
+              (item) => `
+              <div class="transcript-row">
+                <span class="transcript-time">${escapeHtml(item.time)}</span>
+                <div>
+                  <p class="transcript-de">${escapeHtml(item.de)}</p>
+                  <p class="transcript-en">${escapeHtml(item.en)}</p>
+                </div>
+                <span class="transcript-latency">${item.latency_ms} ms</span>
+              </div>
+            `
+            )
+            .join("");
+
+          if (nearBottom) {
+            els.transcriptList.scrollTop = els.transcriptList.scrollHeight;
+          }
+        }
+
+        function appendSubtitle(payload) {
+          state.subtitles.push({
+            id: payload.id,
+            de: payload.de,
+            en: payload.en,
+            latency_ms: payload.latency_ms,
+            time: formatClock(new Date()),
+          });
+          renderStageAndPip();
+          renderTranscriptLog();
+        }
+
+        async function startCapture() {
+          clearError();
+          try {
+            const stream = await navigator.mediaDevices.getDisplayMedia({
+              video: true,
+              audio: true,
+            });
+
+            const audioTracks = stream.getAudioTracks();
+            if (audioTracks.length === 0) {
+              stream.getTracks().forEach((t) => t.stop());
+              showError(
+                'No tab audio track found. Please select a Chrome tab and make sure "Also share tab audio" is checked.'
+              );
+              return;
+            }
+
+            // Disable video track without stopping it so Chrome keeps the capture session alive
+            stream.getVideoTracks().forEach((track) => {
+              track.enabled = false;
+            });
+
+            const wsProtocol = location.protocol === "https:" ? "wss:" : "ws:";
+            const wsHost = location.host || "localhost:8765";
+            const ws = new WebSocket(`${wsProtocol}//${wsHost}/ws`);
+            ws.binaryType = "arraybuffer";
+
+            const audioCtx = new AudioContext();
+            if (audioCtx.state === "suspended") {
+              await audioCtx.resume();
+            }
+
+            const blob = new Blob([workletCode], { type: "application/javascript" });
+            const workletUrl = URL.createObjectURL(blob);
+            await audioCtx.audioWorklet.addModule(workletUrl);
+            URL.revokeObjectURL(workletUrl);
+
+            const audioOnlyStream = new MediaStream(audioTracks);
+            const source = audioCtx.createMediaStreamSource(audioOnlyStream);
+            const workletNode = new AudioWorkletNode(audioCtx, "pcm16k-downsampler", {
+              numberOfInputs: 1,
+              numberOfOutputs: 0,
+              processorOptions: {
+                targetSampleRate: TARGET_SAMPLE_RATE,
+                chunkSamples: CHUNK_SAMPLES,
+              },
+            });
+
+            source.connect(workletNode);
+
+            workletNode.port.onmessage = (event) => {
+              const { pcm, rms } = event.data;
+              const levelPct = Math.min(100, Math.round(rms * 380));
+              els.levelFill.style.width = levelPct + "%";
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(pcm);
+              }
+            };
+
+            ws.onopen = () => {
+              els.pcmMeta.textContent = `${Math.round(audioCtx.sampleRate / 1000)} kHz → 16 kHz Int16`;
+              setStatus("listening", "Connected · Streaming tab audio...");
+            };
+
+            ws.onmessage = (event) => {
+              try {
+                const msg = JSON.parse(event.data);
+                if (msg.type === "subtitle") {
+                  appendSubtitle(msg);
+                } else if (msg.type === "status") {
+                  setStatus(msg.state, msg.detail || msg.state);
+                }
+              } catch (err) {
+                console.error("Failed to parse WebSocket message:", err);
+              }
+            };
+
+            ws.onerror = () => {
+              showError("WebSocket connection error. Verify server.py is running on localhost:8765.");
+            };
+
+            ws.onclose = () => {
+              if (state.capturing) {
+                stopCapture();
+                setStatus("", "Disconnected from local server");
+              }
+            };
+
+            audioTracks[0].addEventListener("ended", () => {
+              stopCapture();
+            });
+
+            state.stream = stream;
+            state.audioCtx = audioCtx;
+            state.workletNode = workletNode;
+            state.ws = ws;
+            state.capturing = true;
+
+            els.captureBtn.textContent = "Stop Tab Audio Capture";
+            els.captureBtn.className = "btn btn-danger";
+          } catch (err) {
+            if (err && err.name === "NotAllowedError") {
+              setStatus("", "Tab audio selection cancelled");
+              return;
+            }
+            showError("Unable to start capture: " + (err ? err.message : String(err)));
+          }
+        }
+
+        function stopCapture() {
+          state.capturing = false;
+          if (state.workletNode) {
+            state.workletNode.disconnect();
+            state.workletNode = null;
+          }
+          if (state.audioCtx) {
+            state.audioCtx.close().catch(() => {});
+            state.audioCtx = null;
+          }
+          if (state.stream) {
+            state.stream.getTracks().forEach((t) => t.stop());
+            state.stream = null;
+          }
+          if (state.ws) {
+            try {
+              state.ws.close();
+            } catch (_) {}
+            state.ws = null;
+          }
+          els.levelFill.style.width = "0%";
+          els.pcmMeta.textContent = "16 kHz mono Int16";
+          els.captureBtn.textContent = "1. Capture Browser Tab Audio";
+          els.captureBtn.className = "btn btn-primary";
+          setStatus("", "Idle · Ready to capture");
+        }
+
+        async function openFloatingPipWindow() {
+          clearError();
+          if (!("documentPictureInPicture" in window)) {
+            showError(
+              "Chrome Document Picture-in-Picture API is not supported in this browser. Please open http://localhost:8765 in Google Chrome 116+."
+            );
+            return;
+          }
+
+          if (state.pipWindow && !state.pipWindow.closed) {
+            state.pipWindow.focus();
+            return;
+          }
+
+          try {
+            const pipWin = await window.documentPictureInPicture.requestWindow({
+              width: 660,
+              height: 220,
+            });
+            state.pipWindow = pipWin;
+
+            const style = pipWin.document.createElement("style");
+            style.textContent = `
+              * { box-sizing: border-box; }
+              html, body {
+                margin: 0;
+                padding: 0;
+                height: 100%;
+                background: rgba(10, 12, 16, 0.84);
+                backdrop-filter: blur(14px);
+                -webkit-backdrop-filter: blur(14px);
+                color: #f4f6fa;
+                font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+                overflow: hidden;
+              }
+              .pip-shell {
+                height: 100%;
+                display: flex;
+                flex-direction: column;
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                background: linear-gradient(180deg, rgba(17, 21, 28, 0.82), rgba(10, 12, 16, 0.92));
+              }
+              .pip-bar {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                padding: 8px 14px;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+                font-size: 11px;
+                color: #8b9bb4;
+                user-select: none;
+              }
+              .pip-status {
+                display: inline-flex;
+                align-items: center;
+                gap: 7px;
+                min-width: 0;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+              }
+              .pip-dot {
+                width: 7px;
+                height: 7px;
+                border-radius: 999px;
+                background: #6e7c91;
+                flex-shrink: 0;
+              }
+              .pip-dot.listening { background: #10b981; }
+              .pip-dot.transcribing, .pip-dot.loading { background: #f59e0b; }
+              .pip-dot.error { background: #ef4444; }
+              .pip-tools {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                flex-shrink: 0;
+              }
+              .pip-btn {
+                background: rgba(255, 255, 255, 0.06);
+                color: #cbd5e1;
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                border-radius: 6px;
+                padding: 4px 8px;
+                font-size: 11px;
+                font-weight: 600;
+                cursor: pointer;
+                font-family: inherit;
+              }
+              .pip-btn:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+              .pip-btn.active {
+                background: rgba(59, 130, 246, 0.22);
+                border-color: rgba(59, 130, 246, 0.5);
+                color: #93c5fd;
+              }
+              #pipContent {
+                flex: 1;
+                overflow-y: auto;
+                padding: 16px 20px;
+                display: flex;
+                flex-direction: column;
+                justify-content: center;
+                gap: 12px;
+              }
+              .subtitle-entry.history-dim { opacity: 0.45; }
+              .subtitle-de {
+                font-weight: 600;
+                color: #f8fafc;
+                line-height: 1.32;
+                letter-spacing: 0.01em;
+                margin: 0;
+                text-shadow: 0 1px 10px rgba(0, 0, 0, 0.55);
+              }
+              .subtitle-en {
+                font-family: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+                color: #a3b1c6;
+                line-height: 1.4;
+                margin: 5px 0 0;
+                transition: filter 140ms ease, opacity 140ms ease;
+              }
+              .subtitle-en.blurred {
+                filter: blur(7px);
+                opacity: 0.6;
+                user-select: none;
+              }
+              .subtitle-en.blurred:hover {
+                filter: blur(0px);
+                opacity: 1;
+              }
+              .stage-empty {
+                text-align: center;
+                color: #7d8da6;
+                font-size: 13px;
+                line-height: 1.5;
+              }
+              .stage-empty strong {
+                display: block;
+                color: #cbd5e1;
+                margin-bottom: 3px;
+              }
+            `;
+            pipWin.document.head.appendChild(style);
+
+            pipWin.document.body.innerHTML = `
+              <div class="pip-shell">
+                <div class="pip-bar">
+                  <div class="pip-status">
+                    <span id="pipStatusDot" class="pip-dot"></span>
+                    <span id="pipStatusText">Floating Subtitles</span>
+                  </div>
+                  <div class="pip-tools">
+                    <button id="pipMinusBtn" class="pip-btn" type="button">A−</button>
+                    <button id="pipPlusBtn" class="pip-btn" type="button">A+</button>
+                    <button id="pipHistoryBtn" class="pip-btn" type="button">5 Lines</button>
+                    <button id="pipBlurBtn" class="pip-btn" type="button">Blur EN</button>
+                  </div>
+                </div>
+                <div id="pipContent"></div>
+              </div>
+            `;
+
+            pipWin.document.getElementById("pipMinusBtn").addEventListener("click", () => {
+              state.fontSize = Math.max(16, state.fontSize - 2);
+              renderStageAndPip();
+            });
+            pipWin.document.getElementById("pipPlusBtn").addEventListener("click", () => {
+              state.fontSize = Math.min(44, state.fontSize + 2);
+              renderStageAndPip();
+            });
+            pipWin.document.getElementById("pipHistoryBtn").addEventListener("click", () => {
+              state.showHistory5 = !state.showHistory5;
+              renderStageAndPip();
+            });
+            pipWin.document.getElementById("pipBlurBtn").addEventListener("click", () => {
+              state.blurEnglish = !state.blurEnglish;
+              renderStageAndPip();
+            });
+
+            pipWin.addEventListener("pagehide", () => {
+              state.pipWindow = null;
+              els.pipBtn.textContent = "2. Pop Out Floating Subtitle Window";
+            });
+
+            els.pipBtn.textContent = "Focus Floating Subtitle Window";
+            renderStageAndPip();
+            setStatus(
+              els.statusDot.className.replace("status-dot", "").trim(),
+              els.statusText.textContent
+            );
+          } catch (err) {
+            showError("Could not open Picture-in-Picture window: " + err.message);
+          }
+        }
+
+        // Bind UI controls
+        els.captureBtn.addEventListener("click", () => {
+          if (state.capturing) {
+            stopCapture();
+          } else {
+            startCapture();
+          }
+        });
+
+        els.pipBtn.addEventListener("click", openFloatingPipWindow);
+
+        els.fontMinusBtn.addEventListener("click", () => {
+          state.fontSize = Math.max(16, state.fontSize - 2);
+          renderStageAndPip();
+        });
+
+        els.fontPlusBtn.addEventListener("click", () => {
+          state.fontSize = Math.min(44, state.fontSize + 2);
+          renderStageAndPip();
+        });
+
+        els.historyToggleBtn.addEventListener("click", () => {
+          state.showHistory5 = !state.showHistory5;
+          renderStageAndPip();
+        });
+
+        els.blurToggleBtn.addEventListener("click", () => {
+          state.blurEnglish = !state.blurEnglish;
+          renderStageAndPip();
+        });
+
+        els.clearBtn.addEventListener("click", () => {
+          state.subtitles = [];
+          renderStageAndPip();
+          renderTranscriptLog();
+        });
+
+        els.copyBtn.addEventListener("click", async () => {
+          if (state.subtitles.length === 0) return;
+          const formatted = state.subtitles
+            .map((s) => `[${s.time}] DE: ${s.de}\n${" ".repeat(11)}EN: ${s.en}`)
+            .join("\n\n");
+          try {
+            await navigator.clipboard.writeText(formatted);
+            const original = els.copyBtn.textContent;
+            els.copyBtn.textContent = "Copied";
+            setTimeout(() => {
+              els.copyBtn.textContent = original;
+            }, 1400);
+          } catch (_) {
+            showError("Clipboard copy blocked by browser permissions.");
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>
