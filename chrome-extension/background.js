@@ -188,6 +188,16 @@ async function startSubtitlesForTab(tabId) {
 
   await ensureOffscreenDocument();
 
+  // Set session state before OFFSCREEN_START so fast WS_STATUS events aren't overwritten
+  session.isCapturing = true;
+  session.activeTabId = tabId;
+  session.currentDraft = null;
+  session.iframeFullscreenActive = false;
+  session.status = {
+    state: "loading",
+    detail: "Connecting to ws://127.0.0.1:8765/ws...",
+  };
+
   const startResp = await chrome.runtime.sendMessage({
     target: "offscreen",
     type: "OFFSCREEN_START",
@@ -197,20 +207,14 @@ async function startSubtitlesForTab(tabId) {
   });
 
   if (!startResp || !startResp.ok) {
+    session.isCapturing = false;
+    session.activeTabId = null;
+    session.status = { state: "idle", detail: "Ready to capture active tab" };
     await closeOffscreenDocumentIfExists();
     throw new Error(
       (startResp && startResp.error) || "Offscreen audio capture failed to initialize."
     );
   }
-
-  session.isCapturing = true;
-  session.activeTabId = tabId;
-  session.currentDraft = null;
-  session.iframeFullscreenActive = false;
-  session.status = {
-    state: "loading",
-    detail: "Connecting to ws://127.0.0.1:8765/ws...",
-  };
 
   sendToCapturedTab({
     type: "OVERLAY_INIT",
@@ -254,6 +258,17 @@ async function stopSubtitles() {
 chrome.tabs.onRemoved.addListener((tabId) => {
   if (session.isCapturing && session.activeTabId === tabId) {
     stopSubtitles().catch(() => {});
+  }
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (
+    session.isCapturing &&
+    session.activeTabId === tabId &&
+    changeInfo.status === "complete"
+  ) {
+    session.iframeFullscreenActive = false;
+    injectOverlayIntoTab(tabId).catch(() => {});
   }
 });
 
