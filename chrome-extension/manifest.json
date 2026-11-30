@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Untertitel Studio — Local DE→EN Subtitles",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "100% local German-to-English live video subtitles powered by your local Apple Silicon server at ws://127.0.0.1:8765/ws.",
   "permissions": [
     "tabCapture",

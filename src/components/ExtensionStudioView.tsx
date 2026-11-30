@@ -23,13 +23,30 @@ interface ExtensionStudioViewProps {
   onDownloadExtensionZip: () => void;
 }
 
+type SttEngineOption = "parakeet" | "whisper-q4" | "whisper-fp16";
+type MtEngineOption = "opus" | "mlx-llm";
+
 interface SimTranscriptLine {
   id: number;
   de: string;
   en: string;
   latency_ms: number;
+  stt_ms: number;
+  mt_ms: number;
+  queue_ms: number;
   time: string;
 }
+
+const STT_LATENCY_PROFILES: Record<SttEngineOption, { label: string; baseMs: number }> = {
+  parakeet: { label: "Parakeet TDT v3", baseMs: 98 },
+  "whisper-q4": { label: "Whisper Turbo Q4", baseMs: 205 },
+  "whisper-fp16": { label: "Whisper Turbo FP16", baseMs: 438 },
+};
+
+const MT_LATENCY_PROFILES: Record<MtEngineOption, { label: string; baseMs: number }> = {
+  opus: { label: "Opus-MT", baseMs: 28 },
+  "mlx-llm": { label: "Qwen 2.5 3B 4-bit", baseMs: 145 },
+};
 
 function formatClock(date: Date): string {
   return date.toTimeString().slice(0, 8);
@@ -58,19 +75,34 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
   const [sidePanelOpen, setSidePanelOpen] = useState(true);
   const [simulatedFullscreen, setSimulatedFullscreen] = useState(false);
 
+  // Phase 3 Engine & Glossary Controls
+  const [sttEngine, setSttEngine] = useState<SttEngineOption>("parakeet");
+  const [mtEngine, setMtEngine] = useState<MtEngineOption>("opus");
+  const [glossary, setGlossary] = useState("Noradrenalin, Elvanse, Kurzgesagt");
+
   const [statusState, setStatusState] = useState<
     "idle" | "listening" | "transcribing" | "offline"
   >("listening");
   const [statusDetail, setStatusDetail] = useState(
-    "Connected to 127.0.0.1:8765 · Listening"
+    "Listening (parakeet · opus)"
   );
+
+  const [lastMetrics, setLastMetrics] = useState({
+    latency_ms: 126,
+    stt_ms: 98,
+    mt_ms: 28,
+    queue_ms: 0,
+  });
 
   const [transcript, setTranscript] = useState<SimTranscriptLine[]>([
     {
       id: 100,
       de: "Die letzte Fähre nach Norden hat gerade abgelegt.",
       en: "The last ferry heading north has just departed.",
-      latency_ms: 229,
+      latency_ms: 126,
+      stt_ms: 98,
+      mt_ms: 28,
+      queue_ms: 0,
       time: formatClock(new Date()),
     },
   ]);
@@ -82,6 +114,9 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
   const [fontSize, setFontSize] = useState(21);
   const [showLast3, setShowLast3] = useState(false);
   const [blurEnglish, setBlurEnglish] = useState(false);
+  const [autoFade, setAutoFade] = useState(true);
+  const [idleFaded, setIdleFaded] = useState(false);
+  const [overlayHovered, setOverlayHovered] = useState(false);
   const [overlayHidden, setOverlayHidden] = useState(false);
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -115,11 +150,23 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
     return () => window.clearInterval(id);
   }, [videoPlaying]);
 
-  // Simulated subtitle_draft -> subtitle finalized stream
+  // Simulated 7s idle auto-fade when video paused and autoFade enabled
+  useEffect(() => {
+    setIdleFaded(false);
+    if (!autoFade || overlayHovered || videoPlaying || draft || serverOffline || !capturing) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIdleFaded(true);
+    }, 3500); // Shortened to 3.5s in demo so user can observe auto-fade easily when paused
+    return () => window.clearTimeout(timer);
+  }, [autoFade, overlayHovered, videoPlaying, draft, serverOffline, capturing, transcript.length]);
+
+  // Simulated subtitle_draft -> subtitle finalized stream with engine-accurate latency
   useEffect(() => {
     if (!capturing) {
       setStatusState("idle");
-      setStatusDetail("Stopped · Click Start Subtitles in popup");
+      setStatusDetail("Stopped · Click Start Subtitles");
       setDraft(null);
       return;
     }
@@ -133,7 +180,7 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
 
     if (!videoPlaying) {
       setStatusState("listening");
-      setStatusDetail("Video paused · Silero VAD waiting");
+      setStatusDetail("RMS silence gate active · Zero PCM sent while paused");
       return;
     }
 
@@ -145,13 +192,24 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
       const cue = EXTENSION_DEMO_CUES[cueIndexRef.current % EXTENSION_DEMO_CUES.length];
       cueIndexRef.current += 1;
 
+      const sttBase = STT_LATENCY_PROFILES[sttEngine].baseMs;
+      const mtBase = MT_LATENCY_PROFILES[mtEngine].baseMs;
+
       setStatusState("transcribing");
-      setStatusDetail("mlx-whisper streaming draft...");
+      setStatusDetail(`Live draft (${sttEngine} · opus)`);
 
       cue.draftSteps.forEach((step, idx) => {
         const t = window.setTimeout(() => {
           if (cancelled) return;
-          setDraft(step);
+          const draftStt = Math.max(60, Math.round(sttBase * 0.85 + (idx * 14)));
+          const draftMt = 26;
+          setDraft({ ...step, latency_ms: draftStt + draftMt });
+          setLastMetrics({
+            latency_ms: draftStt + draftMt,
+            stt_ms: draftStt,
+            mt_ms: draftMt,
+            queue_ms: 0,
+          });
         }, 550 + idx * 950);
         timers.push(t);
       });
@@ -159,19 +217,28 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
       const finalizeDelay = 550 + cue.draftSteps.length * 950 + 650;
       const tFinal = window.setTimeout(() => {
         if (cancelled) return;
+        const jitter = (cue.id % 17) - 8;
+        const sttMs = Math.max(65, sttBase + jitter);
+        const mtMs = Math.max(20, mtBase + Math.round(jitter * 0.4));
+        const totalMs = sttMs + mtMs;
+
         setDraft(null);
+        setLastMetrics({ latency_ms: totalMs, stt_ms: sttMs, mt_ms: mtMs, queue_ms: 0 });
         setTranscript((prev) => [
           ...prev,
           {
             id: Date.now() + cue.id,
             de: cue.final.de,
             en: cue.final.en,
-            latency_ms: cue.final.latency_ms,
+            latency_ms: totalMs,
+            stt_ms: sttMs,
+            mt_ms: mtMs,
+            queue_ms: 0,
             time: formatClock(new Date()),
           },
         ]);
         setStatusState("listening");
-        setStatusDetail("Connected to 127.0.0.1:8765 · Listening");
+        setStatusDetail(`Listening (${sttEngine} · ${mtEngine})`);
 
         const tNext = window.setTimeout(() => {
           runCue();
@@ -188,7 +255,7 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
       cancelled = true;
       timers.forEach((id) => window.clearTimeout(id));
     };
-  }, [capturing, serverOffline, videoPlaying]);
+  }, [capturing, serverOffline, videoPlaying, sttEngine, mtEngine]);
 
   const handleOverlayPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest("button")) return;
@@ -246,7 +313,7 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
       setCopiedTranscript(true);
       window.setTimeout(() => setCopiedTranscript(false), 1500);
     } catch {
-      // ignore clipboard errors
+      // ignore
     }
   };
 
@@ -278,22 +345,22 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
       <section className="pb-6 border-b border-white/8 flex flex-col lg:flex-row lg:items-end justify-between gap-5">
         <div className="space-y-2 max-w-2xl">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[#8b9bb4]">
-            <span>Manifest V3 Unpacked</span>
+            <span>Phase 3 Upgraded</span>
             <span aria-hidden="true">·</span>
-            <span>Zero Build Step</span>
+            <span>Parakeet TDT v3 / Whisper Q4 / FP16</span>
             <span aria-hidden="true">·</span>
-            <span>Zero External CDNs</span>
+            <span>Opus-MT / Qwen 3B 4-bit</span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono-tabular">ws://127.0.0.1:8765/ws</span>
+            <span>RMS Silence Gate</span>
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#F4F6FA] [text-wrap:balance]">
-            Phase 2: Chrome Extension &amp; In-Page Fullscreen Overlay
+            Chrome Extension &amp; Multi-Engine Subtitle Overlay
           </h1>
           <p className="text-sm text-[#A3B1C6] leading-relaxed">
-            Test the live <code className="font-mono-tabular text-xs text-blue-300">subtitle_draft</code>{" "}
-            and finalized subtitle flow, drag the frosted overlay, click German text to pause, or
-            download the ready-to-load unpacked extension folder for{" "}
-            <code className="font-mono-tabular text-xs text-slate-200">chrome://extensions</code>.
+            Switch local STT and translation engines live, test the glossary prompt and{" "}
+            <span className="font-mono-tabular text-xs text-blue-300">STT · MT · Queue</span>{" "}
+            telemetry breakdown, pause playback to see the auto-fade &amp; RMS silence gate, or
+            download the ready-to-load unpacked extension ZIP.
           </p>
         </div>
 
@@ -321,7 +388,71 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
         </div>
       </section>
 
-      {/* Interactive Extension Sandbox: Player Overlay + Popup + Side Panel */}
+      {/* Phase 3 Live Engine, Glossary & Telemetry Bar */}
+      <section className="rounded-xl border border-white/8 bg-[#11151C] p-4 grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+        <div className="space-y-1.5">
+          <label className="block text-xs text-[#8b9bb4]" htmlFor="studioSttSelect">
+            German STT Engine
+          </label>
+          <select
+            id="studioSttSelect"
+            value={sttEngine}
+            onChange={(e) => setSttEngine(e.target.value as SttEngineOption)}
+            className="w-full rounded-lg bg-[#0A0C10] border border-white/14 px-3 py-2 text-xs text-[#F4F6FA] focus:outline-none focus:border-blue-500"
+          >
+            <option value="parakeet">Parakeet TDT v3 (~100 ms)</option>
+            <option value="whisper-q4">Whisper Turbo Q4 (~205 ms)</option>
+            <option value="whisper-fp16">Whisper Turbo FP16 (~438 ms)</option>
+          </select>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="block text-xs text-[#8b9bb4]" htmlFor="studioMtSelect">
+            DE → EN Translator
+          </label>
+          <select
+            id="studioMtSelect"
+            value={mtEngine}
+            onChange={(e) => setMtEngine(e.target.value as MtEngineOption)}
+            className="w-full rounded-lg bg-[#0A0C10] border border-white/14 px-3 py-2 text-xs text-[#F4F6FA] focus:outline-none focus:border-blue-500"
+          >
+            <option value="opus">Opus-MT (~28 ms · Fast)</option>
+            <option value="mlx-llm">Qwen 2.5 3B 4-bit (~145 ms · Idiomatic)</option>
+          </select>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="block text-xs text-[#8b9bb4]" htmlFor="studioGlossaryInput">
+            Topic / Glossary Hint
+          </label>
+          <input
+            id="studioGlossaryInput"
+            type="text"
+            value={glossary}
+            onChange={(e) => setGlossary(e.target.value)}
+            placeholder="e.g. Noradrenalin, Elvanse, Kurzgesagt"
+            className="w-full rounded-lg bg-[#0A0C10] border border-white/14 px-3 py-2 text-xs text-[#F4F6FA] placeholder:text-[#6E7C91] focus:outline-none focus:border-blue-500"
+          />
+        </div>
+
+        <div className="rounded-lg bg-[#0A0C10] border border-white/8 px-3.5 py-2 space-y-0.5">
+          <div className="flex items-center justify-between text-[11px] text-[#6E7C91]">
+            <span>Latest Breakdown</span>
+            <span className="font-mono-tabular text-blue-300 font-medium">
+              {lastMetrics.latency_ms} ms
+            </span>
+          </div>
+          <div className="font-mono-tabular text-xs text-[#CBD5E1] flex items-center justify-between gap-2">
+            <span>STT {lastMetrics.stt_ms}ms</span>
+            <span className="text-white/15">·</span>
+            <span>MT {lastMetrics.mt_ms}ms</span>
+            <span className="text-white/15">·</span>
+            <span>Q {lastMetrics.queue_ms}ms</span>
+          </div>
+        </div>
+      </section>
+
+      {/* Interactive Extension Sandbox: Player Overlay + Side Panel */}
       <section
         className={`grid grid-cols-1 gap-6 items-stretch ${
           sidePanelOpen && !simulatedFullscreen
@@ -336,13 +467,10 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
             simulatedFullscreen ? "fixed inset-4 z-50 shadow-2xl" : ""
           }`}
         >
-          {/* Simulated Chrome Tab & Extension Popup Strip */}
           <div className="px-4 py-3 border-b border-white/8 bg-[#11151C] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="inline-flex items-center gap-2 text-xs text-[#A3B1C6] min-w-0">
-                <span className={`w-2 h-2 rounded-full shrink-0 ${statusDotClass}`} />
-                <span className="font-medium text-slate-200 truncate">{statusDetail}</span>
-              </div>
+            <div className="inline-flex items-center gap-2 text-xs text-[#A3B1C6] min-w-0">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${statusDotClass}`} />
+              <span className="font-medium text-slate-200 truncate">{statusDetail}</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -392,35 +520,38 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
             </div>
           </div>
 
-          {/* Simulated Anime Video Player Surface */}
           <div
-            className="relative flex-1 min-h-[400px] flex flex-col justify-between overflow-hidden select-none"
+            className="relative flex-1 min-h-[410px] flex flex-col justify-between overflow-hidden select-none"
             style={{
               background:
                 "radial-gradient(ellipse at 70% 25%, rgba(30, 58, 138, 0.28), rgba(10, 12, 18, 0.96) 65%), linear-gradient(180deg, #0b101b 0%, #07090e 100%)",
             }}
           >
-            {/* Subtle cinema horizon art */}
             <div className="p-5 flex items-center justify-between text-xs text-[#6E7C91]">
-              <span>Simulated Embedded Player · Cross-Origin Iframe Fullscreen Ready</span>
+              <span>
+                Energy-Valley Cuts (6.0s cap) · Priority Queue · Zero Overlap Tail
+              </span>
               <span className="font-mono-tabular">
                 {videoPlaying ? "Playing" : "Paused"} · {formatVideoTime(videoSeconds)} / 02:00
               </span>
             </div>
 
-            {/* Center video state hint */}
             <div className="flex-1 flex flex-col items-center justify-center px-6 pb-28 text-center pointer-events-none">
               <div className="text-xs text-[#6E7C91] mb-2">
-                Hover overlay for controls · Drag anywhere · Click German text to Play/Pause
+                Grab top grip to drag · Click German text to Play/Pause · Pause to test Auto-Fade
               </div>
               <div className="font-mono-tabular text-sm text-[#94A3B8]">
-                {videoPlaying ? "Streaming 16 kHz Int16 PCM (512 samples/frame)" : "Playback Paused"}
+                {videoPlaying
+                  ? `${STT_LATENCY_PROFILES[sttEngine].label} + ${MT_LATENCY_PROFILES[mtEngine].label}`
+                  : "Worklet RMS Silence Gate sleeping (0 bytes/s)"}
               </div>
             </div>
 
-            {/* Frosted In-Page Draggable Subtitle Overlay (Exact Mirror of content.js/content.css) */}
+            {/* Frosted In-Page Draggable Subtitle Overlay */}
             {capturing && !overlayHidden && (
               <div
+                onMouseEnter={() => setOverlayHovered(true)}
+                onMouseLeave={() => setOverlayHovered(false)}
                 onPointerDown={handleOverlayPointerDown}
                 onPointerMove={handleOverlayPointerMove}
                 onPointerUp={handleOverlayPointerUp}
@@ -429,14 +560,21 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
                   backdropFilter: "blur(14px)",
                   WebkitBackdropFilter: "blur(14px)",
                 }}
-                className={`group absolute left-1/2 bottom-12 w-[min(680px,calc(100%-32px))] rounded-2xl bg-[#0a0c10]/78 border px-5 py-3.5 shadow-2xl transition-colors ${
+                className={`group absolute left-1/2 bottom-12 w-[min(680px,calc(100%-32px))] rounded-2xl bg-[#0a0c10]/78 border px-5 pt-2 pb-3.5 shadow-2xl transition-[opacity,border-color] duration-300 ${
+                  idleFaded ? "opacity-20 hover:opacity-100" : "opacity-100"
+                } ${
                   isDragging
                     ? "cursor-grabbing border-blue-400/50"
                     : "cursor-grab border-white/12 hover:border-white/22"
                 }`}
               >
+                {/* Compact Centered Top Drag Grip */}
+                <div className="flex justify-center pb-2">
+                  <div className="w-10 group-hover:w-12 h-1 rounded-full bg-white/20 group-hover:bg-blue-300/55 transition-all" />
+                </div>
+
                 {/* Hover Toolbar */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2.5 border-b border-white/8 opacity-75 group-hover:opacity-100 transition-opacity">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2.5 border-b border-white/8 opacity-80 group-hover:opacity-100 transition-opacity">
                   <div className="inline-flex items-center gap-1.5 text-[11px] text-[#94A3B8]">
                     <span className={`w-1.5 h-1.5 rounded-full ${statusDotClass}`} />
                     <span>
@@ -472,7 +610,7 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
                           : "border-white/12 bg-white/[0.06] text-slate-300 hover:bg-white/15"
                       }`}
                     >
-                      Last 3 Lines
+                      Last 3
                     </button>
                     <button
                       type="button"
@@ -484,6 +622,17 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
                       }`}
                     >
                       Blur EN
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAutoFade((v) => !v)}
+                      className={`px-2 py-0.5 text-[11px] font-semibold rounded border transition-colors ${
+                        autoFade
+                          ? "border-blue-400/55 bg-blue-500/25 text-blue-200"
+                          : "border-white/12 bg-white/[0.06] text-slate-300 hover:bg-white/15"
+                      }`}
+                    >
+                      Auto-Fade
                     </button>
                     <button
                       type="button"
@@ -509,7 +658,6 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
                   </div>
                 </div>
 
-                {/* Finalized + Live Draft Subtitle Display */}
                 <div className="text-center space-y-2.5">
                   {finalizedVisible.map((line, idx) => {
                     const isLatest = idx === finalizedVisible.length - 1;
@@ -542,7 +690,6 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
                     );
                   })}
 
-                  {/* Live subtitle_draft smoothly underneath in soft blue tint */}
                   {draft && (
                     <div
                       className={
@@ -581,7 +728,6 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
               </div>
             )}
 
-            {/* Restore Subtitles Tab when Hidden */}
             {capturing && overlayHidden && (
               <button
                 type="button"
@@ -592,7 +738,6 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
               </button>
             )}
 
-            {/* Minimal Bottom Video Scrubber */}
             <div className="px-4 py-2.5 bg-black/50 border-t border-white/8 flex items-center gap-3">
               <button
                 type="button"
@@ -624,9 +769,9 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
           </div>
         </div>
 
-        {/* Right: Simulated Chrome Side Panel Transcript (Finalized Only) */}
+        {/* Right: Simulated Chrome Side Panel Transcript */}
         {sidePanelOpen && !simulatedFullscreen && (
-          <aside className="rounded-xl border border-white/8 bg-[#11151C] flex flex-col overflow-hidden max-h-[480px]">
+          <aside className="rounded-xl border border-white/8 bg-[#11151C] flex flex-col overflow-hidden max-h-[490px]">
             <div className="px-4 py-3.5 border-b border-white/8 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-display text-sm font-semibold text-[#F4F6FA]">
@@ -669,14 +814,17 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
             <div className="flex-1 overflow-y-auto divide-y divide-white/[0.05]">
               {transcript.length === 0 ? (
                 <div className="px-5 py-10 text-center text-xs text-[#6E7C91]">
-                  Finalized lines append here automatically. Live blue drafts stay out of the log.
+                  Finalized lines append here with STT + MT timing breakdown. Live blue drafts stay
+                  out of the log.
                 </div>
               ) : (
                 transcript.map((item) => (
                   <div key={item.id} className="px-4 py-3 space-y-1">
                     <div className="flex items-center justify-between gap-2 font-mono-tabular text-[11px] text-[#6E7C91]">
                       <span>{item.time}</span>
-                      <span className="text-blue-300">{item.latency_ms} ms</span>
+                      <span className="text-blue-300">
+                        {item.latency_ms} ms ({item.stt_ms}+{item.mt_ms})
+                      </span>
                     </div>
                     <p className="font-display text-xs font-semibold text-[#F4F6FA] leading-snug">
                       {item.de}
@@ -693,7 +841,7 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
       {/* Load Unpacked 3-Step Guide */}
       <section className="rounded-xl border border-white/8 bg-[#11151C] p-6">
         <h2 className="font-display text-sm font-semibold text-[#F4F6FA] mb-3">
-          Load Unpacked in Google Chrome (30 Seconds)
+          Load Unpacked in Google Chrome / Brave
         </h2>
         <ol className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-[#A3B1C6] leading-relaxed list-decimal list-inside">
           <li className="rounded-lg bg-[#0A0C10] border border-white/[0.06] p-3.5">
@@ -707,9 +855,9 @@ export const ExtensionStudioView: React.FC<ExtensionStudioViewProps> = ({
             <strong className="text-[#F4F6FA]">Load unpacked</strong>, and select the extracted folder.
           </li>
           <li className="rounded-lg bg-[#0A0C10] border border-white/[0.06] p-3.5">
-            Keep <code className="font-mono-tabular text-slate-200">python server.py</code> running
-            on <code className="font-mono-tabular text-slate-200">127.0.0.1:8765</code>, open any
-            German anime/video tab, and click <strong className="text-[#F4F6FA]">Start Subtitles</strong>.
+            Run <code className="font-mono-tabular text-slate-200">pip install -r requirements.txt</code>{" "}
+            &amp; <code className="font-mono-tabular text-slate-200">python server.py</code>, pick
+            your engine in the popup, and click <strong className="text-[#F4F6FA]">Start Subtitles</strong>.
           </li>
         </ol>
       </section>

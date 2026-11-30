@@ -1,9 +1,10 @@
 /**
- * MV3 Offscreen Document Audio + WebSocket Pipeline
+ * MV3 Offscreen Document Audio + WebSocket Pipeline (Phase 3)
  * - Captures tab audio via getUserMedia(chromeMediaSource: "tab")
  * - Routes audio back to audioCtx.destination so speakers remain audible
- * - Loads worklet.js via chrome.runtime.getURL("worklet.js")
+ * - Loads worklet.js via chrome.runtime.getURL("worklet.js") with RMS silence gate
  * - Streams 512-sample 16 kHz mono Int16 PCM over ws://127.0.0.1:8765/ws
+ * - Sends live JSON config (stt_engine, mt_engine, glossary) on open & on update
  * - Auto-reconnects every 2 seconds if server restarts/goes offline
  */
 
@@ -19,11 +20,33 @@ let reconnectTimer = null;
 let isStopping = false;
 let isActive = false;
 
+let currentConfig = {
+  sttEngine: "parakeet",
+  mtEngine: "opus",
+  glossary: "",
+};
+
 function sendToBackground(payload) {
   try {
     chrome.runtime.sendMessage(payload).catch(() => {});
   } catch {
     // Ignore when background service worker is restarting
+  }
+}
+
+function pushConfigOverSocket() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  try {
+    ws.send(
+      JSON.stringify({
+        type: "config",
+        stt_engine: currentConfig.sttEngine || "parakeet",
+        mt_engine: currentConfig.mtEngine || "opus",
+        glossary: currentConfig.glossary || "",
+      })
+    );
+  } catch {
+    // Ignore send errors on closing socket
   }
 }
 
@@ -74,10 +97,13 @@ function connectWebSocket() {
 
     socket.onopen = () => {
       if (isStopping || ws !== socket) return;
+      pushConfigOverSocket();
       sendToBackground({
         type: "WS_STATUS",
         state: "listening",
         detail: "Connected to 127.0.0.1:8765 · Listening",
+        stt_engine: currentConfig.sttEngine,
+        mt_engine: currentConfig.mtEngine,
       });
     };
 
@@ -91,6 +117,8 @@ function connectWebSocket() {
             type: "WS_STATUS",
             state: msg.state || "listening",
             detail: msg.detail || msg.state || "Listening",
+            stt_engine: msg.stt_engine,
+            mt_engine: msg.mt_engine,
           });
         } else if (msg.type === "subtitle_draft") {
           sendToBackground({
@@ -98,6 +126,9 @@ function connectWebSocket() {
             de: msg.de || "",
             en: msg.en || "",
             latency_ms: Number(msg.latency_ms) || 0,
+            stt_ms: Number(msg.stt_ms) || 0,
+            mt_ms: Number(msg.mt_ms) || 0,
+            queue_ms: Number(msg.queue_ms) || 0,
           });
         } else if (msg.type === "subtitle") {
           sendToBackground({
@@ -106,6 +137,11 @@ function connectWebSocket() {
             de: msg.de || "",
             en: msg.en || "",
             latency_ms: Number(msg.latency_ms) || 0,
+            stt_ms: Number(msg.stt_ms) || 0,
+            mt_ms: Number(msg.mt_ms) || 0,
+            queue_ms: Number(msg.queue_ms) || 0,
+            stt_engine: msg.stt_engine,
+            mt_engine: msg.mt_engine,
           });
         }
       } catch (err) {
@@ -114,7 +150,7 @@ function connectWebSocket() {
     };
 
     socket.onerror = () => {
-      // onclose will trigger reconnect cleanly
+      // onclose handles reconnect
     };
 
     socket.onclose = () => {
@@ -188,9 +224,13 @@ async function cleanupPipeline() {
   }
 }
 
-async function startCapture(streamId) {
+async function startCapture(streamId, config) {
   await cleanupPipeline();
   isStopping = false;
+
+  if (config && typeof config === "object") {
+    currentConfig = { ...currentConfig, ...config };
+  }
 
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
@@ -220,6 +260,8 @@ async function startCapture(streamId) {
     processorOptions: {
       targetSampleRate: 16000,
       chunkSamples: 512,
+      rmsThreshold: 0.0025,
+      hangChunks: 11,
     },
   });
 
@@ -261,8 +303,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return false;
   }
 
+  if (message.type === "OFFSCREEN_CONFIG") {
+    if (message.config && typeof message.config === "object") {
+      currentConfig = { ...currentConfig, ...message.config };
+      pushConfigOverSocket();
+    }
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (message.type === "OFFSCREEN_START") {
-    startCapture(message.streamId)
+    startCapture(message.streamId, message.config)
       .then(() => sendResponse({ ok: true }))
       .catch((err) => {
         cleanupPipeline().catch(() => {});

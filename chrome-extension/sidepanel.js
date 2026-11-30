@@ -33,7 +33,13 @@ function createRowElement(item) {
 
   const latencyEl = document.createElement("span");
   latencyEl.className = "latency-badge";
-  latencyEl.textContent = `${item.latency_ms ?? 0} ms`;
+  const hasBreakdown = typeof item.stt_ms === "number" && item.stt_ms > 0;
+  latencyEl.textContent = hasBreakdown
+    ? `${item.latency_ms ?? 0} ms (STT ${item.stt_ms} + MT ${item.mt_ms ?? 0})`
+    : `${item.latency_ms ?? 0} ms`;
+  if (typeof item.queue_ms === "number") {
+    latencyEl.title = `Queue wait: ${item.queue_ms} ms`;
+  }
 
   meta.append(timeEl, latencyEl);
 

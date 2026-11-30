@@ -1,12 +1,19 @@
 /**
- * MV3 Background Service Worker
+ * MV3 Background Service Worker (Phase 3)
  * Coordinates tabCapture stream IDs, Offscreen Document lifecycle,
- * all-frame content overlay injection, fullscreen frame arbitration,
- * cross-frame video playback controls, and side panel transcript state.
+ * persisted engine/translator/glossary configuration, live STT/MT/Queue
+ * telemetry, all-frame overlay injection, fullscreen arbitration, and side panel sync.
  */
 
 const OFFSCREEN_URL = "offscreen.html";
+const CONFIG_STORAGE_KEY = "untertitelEngineConfig";
 const MAX_TRANSCRIPT_LINES = 500;
+
+const DEFAULT_CONFIG = {
+  sttEngine: "parakeet",
+  mtEngine: "opus",
+  glossary: "",
+};
 
 const session = {
   isCapturing: false,
@@ -15,6 +22,8 @@ const session = {
     state: "idle",
     detail: "Ready to capture active tab",
   },
+  config: { ...DEFAULT_CONFIG },
+  lastMetrics: null, // { latency_ms, stt_ms, mt_ms, queue_ms, stt_engine, mt_engine }
   currentDraft: null,
   transcript: [],
   iframeFullscreenActive: false,
@@ -24,11 +33,30 @@ function formatClock(date) {
   return date.toTimeString().slice(0, 8);
 }
 
+async function loadSavedConfig() {
+  try {
+    const result = await chrome.storage.local.get([CONFIG_STORAGE_KEY]);
+    const saved = result && result[CONFIG_STORAGE_KEY];
+    if (saved && typeof saved === "object") {
+      session.config = {
+        sttEngine: saved.sttEngine || DEFAULT_CONFIG.sttEngine,
+        mtEngine: saved.mtEngine || DEFAULT_CONFIG.mtEngine,
+        glossary: typeof saved.glossary === "string" ? saved.glossary : "",
+      };
+    }
+  } catch {
+    // Keep defaults
+  }
+  return { ...session.config };
+}
+
 function getStateSnapshot() {
   return {
     isCapturing: session.isCapturing,
     activeTabId: session.activeTabId,
     status: { ...session.status },
+    config: { ...session.config },
+    lastMetrics: session.lastMetrics ? { ...session.lastMetrics } : null,
     currentDraft: session.currentDraft ? { ...session.currentDraft } : null,
     transcript: session.transcript.slice(),
     iframeFullscreenActive: session.iframeFullscreenActive,
@@ -36,16 +64,12 @@ function getStateSnapshot() {
 }
 
 function broadcastToRuntime(message) {
-  chrome.runtime.sendMessage(message).catch(() => {
-    // Popup or side panel may be closed
-  });
+  chrome.runtime.sendMessage(message).catch(() => {});
 }
 
 function sendToCapturedTab(message) {
   if (session.activeTabId === null) return;
-  chrome.tabs.sendMessage(session.activeTabId, message).catch(() => {
-    // Frame may not be ready or tab navigated
-  });
+  chrome.tabs.sendMessage(session.activeTabId, message).catch(() => {});
 }
 
 async function hasOffscreenDocument() {
@@ -65,7 +89,6 @@ async function ensureOffscreenDocument() {
     justification: "Capture tab audio for local transcription",
   });
 
-  // Confirm offscreen listener is ready before dispatching streamId
   for (let attempt = 0; attempt < 15; attempt++) {
     try {
       const resp = await chrome.runtime.sendMessage({
@@ -74,7 +97,7 @@ async function ensureOffscreenDocument() {
       });
       if (resp && resp.ok) return;
     } catch {
-      // Wait briefly and retry
+      // retry briefly
     }
     await new Promise((resolve) => setTimeout(resolve, 60));
   }
@@ -89,12 +112,12 @@ async function closeOffscreenDocumentIfExists() {
           type: "OFFSCREEN_STOP",
         });
       } catch {
-        // ignore if already unloading
+        // ignore
       }
       await chrome.offscreen.closeDocument();
     }
   } catch {
-    // ignore close errors
+    // ignore
   }
 }
 
@@ -109,21 +132,44 @@ async function injectOverlayIntoTab(tabId) {
   });
 }
 
+async function updateEngineConfig(partialConfig) {
+  await loadSavedConfig();
+  session.config = {
+    ...session.config,
+    ...partialConfig,
+  };
+  await chrome.storage.local.set({ [CONFIG_STORAGE_KEY]: session.config });
+
+  if (session.isCapturing && (await hasOffscreenDocument())) {
+    chrome.runtime
+      .sendMessage({
+        target: "offscreen",
+        type: "OFFSCREEN_CONFIG",
+        config: { ...session.config },
+      })
+      .catch(() => {});
+  }
+
+  const snapshot = getStateSnapshot();
+  broadcastToRuntime({ type: "STATE_UPDATE", state: snapshot });
+  return snapshot;
+}
+
 async function startSubtitlesForTab(tabId) {
+  await loadSavedConfig();
+
   if (session.isCapturing) {
     await stopSubtitles();
   }
 
-  // 1. Inject overlay into all frames (content.js guards against duplicate injection)
   try {
     await injectOverlayIntoTab(tabId);
-  } catch (err) {
+  } catch {
     throw new Error(
       "Cannot inject subtitle overlay on this page. Open a normal video or streaming tab first."
     );
   }
 
-  // 2. Obtain MV3 tabCapture media stream ID for the active tab
   const streamId = await new Promise((resolve, reject) => {
     chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }, (id) => {
       if (chrome.runtime.lastError || !id) {
@@ -140,15 +186,14 @@ async function startSubtitlesForTab(tabId) {
     });
   });
 
-  // 3. Create offscreen document safely (checking chrome.runtime.getContexts first)
   await ensureOffscreenDocument();
 
-  // 4. Start AudioWorklet + WebSocket pipeline inside offscreen document
   const startResp = await chrome.runtime.sendMessage({
     target: "offscreen",
     type: "OFFSCREEN_START",
     streamId,
     tabId,
+    config: { ...session.config },
   });
 
   if (!startResp || !startResp.ok) {
@@ -212,6 +257,9 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   }
 });
 
+// Hydrate saved engine config on service worker boot
+loadSavedConfig();
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || message.target === "offscreen") {
     return false;
@@ -219,8 +267,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   switch (message.type) {
     case "GET_STATE": {
-      sendResponse({ ok: true, state: getStateSnapshot() });
-      return false;
+      loadSavedConfig()
+        .then(() => sendResponse({ ok: true, state: getStateSnapshot() }))
+        .catch(() => sendResponse({ ok: true, state: getStateSnapshot() }));
+      return true;
+    }
+
+    case "UPDATE_CONFIG": {
+      updateEngineConfig(message.config || {})
+        .then((state) => sendResponse({ ok: true, state }))
+        .catch((err) => sendResponse({ ok: false, error: err ? err.message : String(err) }));
+      return true;
     }
 
     case "START_CAPTURE": {
@@ -252,6 +309,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     case "CLEAR_TRANSCRIPT": {
       session.transcript = [];
       session.currentDraft = null;
+      session.lastMetrics = null;
       const snapshot = getStateSnapshot();
       sendToCapturedTab({ type: "TRANSCRIPT_CLEARED" });
       broadcastToRuntime({ type: "STATE_UPDATE", state: snapshot });
@@ -264,9 +322,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         state: message.state || "listening",
         detail: message.detail || message.state || "Listening",
       };
+      if (message.stt_engine) {
+        session.config.sttEngine = message.stt_engine;
+      }
+      if (message.mt_engine) {
+        session.config.mtEngine = message.mt_engine;
+      }
       const payload = {
         type: "STATUS_EVENT",
         status: { ...session.status },
+        config: { ...session.config },
       };
       sendToCapturedTab(payload);
       broadcastToRuntime(payload);
@@ -278,6 +343,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         de: message.de || "",
         en: message.en || "",
         latency_ms: Number(message.latency_ms) || 0,
+        stt_ms: Number(message.stt_ms) || 0,
+        mt_ms: Number(message.mt_ms) || 0,
+        queue_ms: Number(message.queue_ms) || 0,
       };
       const payload = {
         type: "SUBTITLE_DRAFT_EVENT",
@@ -294,9 +362,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         de: message.de || "",
         en: message.en || "",
         latency_ms: Number(message.latency_ms) || 0,
+        stt_ms: Number(message.stt_ms) || 0,
+        mt_ms: Number(message.mt_ms) || 0,
+        queue_ms: Number(message.queue_ms) || 0,
+        stt_engine: message.stt_engine || session.config.sttEngine,
+        mt_engine: message.mt_engine || session.config.mtEngine,
         time: formatClock(new Date()),
       };
       session.currentDraft = null;
+      session.lastMetrics = {
+        latency_ms: entry.latency_ms,
+        stt_ms: entry.stt_ms,
+        mt_ms: entry.mt_ms,
+        queue_ms: entry.queue_ms,
+        stt_engine: entry.stt_engine,
+        mt_engine: entry.mt_engine,
+      };
       session.transcript.push(entry);
       if (session.transcript.length > MAX_TRANSCRIPT_LINES) {
         session.transcript.shift();
@@ -304,6 +385,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const payload = {
         type: "SUBTITLE_FINAL_EVENT",
         subtitle: entry,
+        metrics: { ...session.lastMetrics },
       };
       sendToCapturedTab(payload);
       broadcastToRuntime(payload);

@@ -63,7 +63,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "background.js",
     "background.js",
     "Service Worker",
-    "Acquires tabCapture streamId, manages Offscreen Document, injects overlay into all frames, relays subtitles, fullscreen lock & video commands",
+    "Coordinates tabCapture, Offscreen Document, persisted STT/MT/glossary config, live STT/MT/Queue metrics, all-frame injection & fullscreen lock",
     backgroundRaw
   ),
   makeExtFile(
@@ -79,7 +79,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "offscreen.js",
     "offscreen.js",
     "JavaScript",
-    "getUserMedia(chromeMediaSource: 'tab'), routes audio to audioCtx.destination, loads extension-URL worklet.js, streams PCM & auto-reconnects every 2s",
+    "Captures tab audio to speakers + worklet.js, sends live JSON config frames on connect/update, streams PCM & auto-reconnects every 2s",
     offscreenJsRaw
   ),
   makeExtFile(
@@ -87,7 +87,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "worklet.js",
     "worklet.js",
     "AudioWorklet",
-    "Continuous fractional linear-interpolation downsampler emitting 512-sample 16 kHz mono Int16 PCM chunks",
+    "Fractional linear-interpolation 16 kHz Int16 downsampler with 352 ms hang-time client-side RMS silence gate",
     workletJsRaw
   ),
   makeExtFile(
@@ -95,7 +95,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "content.js",
     "content.js",
     "Content Script",
-    "Draggable frosted overlay with fullscreen cross-origin iframe handoff, chrome.storage.local persistence, hover toolbar, -3s rewind & click-DE Play/Pause",
+    "Draggable frosted overlay with top drag grip, toggleable 7s auto-fade, fullscreen iframe handoff, persisted prefs, -3s rewind & click-DE Play/Pause",
     contentJsRaw
   ),
   makeExtFile(
@@ -103,7 +103,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "content.css",
     "content.css",
     "CSS",
-    "Isolated Cinema Obsidian blur(14px) overlay styling with soft blue subtitle_draft tint and hover-reveal English blur",
+    "Isolated Cinema Obsidian blur(14px) overlay styling with drag grip, smooth idle auto-fade, soft blue draft tint & hover-reveal English blur",
     contentCssRaw
   ),
   makeExtFile(
@@ -111,7 +111,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "popup.html",
     "popup.html",
     "HTML / CSS",
-    "Zero-CDN dark popup UI showing live status, Start/Stop Subtitles toggle, and Open Side Panel button",
+    "Zero-CDN dark popup UI with STT/MT engine selectors, Topic/Glossary hint input, and live STT · MT · Queue latency readout",
     popupHtmlRaw
   ),
   makeExtFile(
@@ -119,7 +119,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "popup.js",
     "popup.js",
     "JavaScript",
-    "Probes 127.0.0.1:8765 server health, toggles active tab capture, and opens Chrome Side Panel synchronously in click gesture",
+    "Probes 127.0.0.1:8765, persists engine/glossary settings, renders live timing breakdowns & opens Side Panel synchronously",
     popupJsRaw
   ),
   makeExtFile(
@@ -135,7 +135,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "sidepanel.js",
     "sidepanel.js",
     "JavaScript",
-    "Appends finalized subtitle entries with timestamps and latency badges (ignoring drafts), plus Copy Transcript & Clear",
+    "Appends finalized subtitle entries with timestamps and STT + MT latency breakdown badges (ignoring drafts), plus Copy & Clear",
     sidepanelJsRaw
   ),
   makeExtFile(

@@ -8,7 +8,9 @@
       :root {
         --bg: #0a0c10;
         --surface: #11151c;
+        --input-bg: #0c0f14;
         --border: rgba(255, 255, 255, 0.09);
+        --border-strong: rgba(255, 255, 255, 0.15);
         --text-primary: #f4f6fa;
         --text-secondary: #a3b1c6;
         --text-muted: #6e7c91;
@@ -22,7 +24,7 @@
 
       body {
         margin: 0;
-        width: 320px;
+        width: 344px;
         background: var(--bg);
         color: var(--text-primary);
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
@@ -51,7 +53,7 @@
       }
 
       .status-panel {
-        margin-top: 14px;
+        margin-top: 12px;
         padding: 12px;
         border-radius: 10px;
         background: var(--surface);
@@ -61,7 +63,15 @@
       .status-row {
         display: flex;
         align-items: center;
+        justify-content: space-between;
         gap: 8px;
+      }
+
+      .status-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
       }
 
       .dot {
@@ -91,11 +101,38 @@
         color: var(--text-primary);
       }
 
+      .latency-total {
+        font-family: "SF Mono", ui-monospace, Menlo, monospace;
+        font-variant-numeric: tabular-nums;
+        font-size: 11px;
+        color: #93c5fd;
+        white-space: nowrap;
+      }
+
       .status-detail {
         margin: 5px 0 0;
         font-size: 12px;
-        line-height: 1.45;
+        line-height: 1.4;
         color: var(--text-secondary);
+      }
+
+      .metrics-line {
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        font-family: "SF Mono", ui-monospace, Menlo, monospace;
+        font-variant-numeric: tabular-nums;
+        font-size: 11px;
+        color: var(--text-muted);
+      }
+
+      .metrics-line strong {
+        color: var(--text-secondary);
+        font-weight: 500;
       }
 
       .offline-hint {
@@ -136,7 +173,7 @@
       }
 
       .actions {
-        margin-top: 14px;
+        margin-top: 12px;
         display: flex;
         flex-direction: column;
         gap: 8px;
@@ -181,15 +218,97 @@
       .btn-secondary {
         background: var(--surface);
         color: var(--text-primary);
-        border: 1px solid rgba(255, 255, 255, 0.14);
+        border: 1px solid var(--border-strong);
       }
 
       .btn-secondary:hover:not(:disabled) {
         background: #171c26;
       }
 
-      .footer-note {
+      /* Engine & Glossary Settings */
+      .settings-panel {
         margin-top: 12px;
+        padding: 12px;
+        border-radius: 10px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .field-label {
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--text-secondary);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .field-saved {
+        font-size: 10px;
+        color: #34d399;
+        opacity: 0;
+        transition: opacity 150ms ease;
+      }
+
+      .field-saved.visible {
+        opacity: 1;
+      }
+
+      select,
+      input[type="text"] {
+        width: 100%;
+        background: var(--input-bg);
+        color: var(--text-primary);
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        padding: 7px 9px;
+        font-family: inherit;
+        font-size: 12px;
+        outline: none;
+      }
+
+      select:focus,
+      input[type="text"]:focus {
+        border-color: var(--accent);
+      }
+
+      .glossary-row {
+        display: flex;
+        gap: 6px;
+      }
+
+      .glossary-row input {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .btn-apply {
+        width: auto;
+        padding: 7px 11px;
+        font-size: 11px;
+        background: rgba(59, 130, 246, 0.16);
+        color: #93c5fd;
+        border: 1px solid rgba(59, 130, 246, 0.35);
+        border-radius: 8px;
+        flex-shrink: 0;
+      }
+
+      .btn-apply:hover {
+        background: rgba(59, 130, 246, 0.28);
+        color: #ffffff;
+      }
+
+      .footer-note {
+        margin-top: 10px;
         font-size: 11px;
         color: var(--text-muted);
         text-align: center;
@@ -204,10 +323,18 @@
 
     <section class="status-panel">
       <div class="status-row">
-        <span id="statusDot" class="dot"></span>
-        <span id="statusLabel" class="status-label">Checking local server...</span>
+        <div class="status-left">
+          <span id="statusDot" class="dot"></span>
+          <span id="statusLabel" class="status-label">Checking local server...</span>
+        </div>
+        <span id="latencyTotal" class="latency-total">— ms</span>
       </div>
       <p id="statusDetail" class="status-detail">100% local German → English subtitles</p>
+      <div class="metrics-line" id="metricsLine">
+        <span>STT <strong id="sttMs">—</strong></span>
+        <span>MT <strong id="mtMs">—</strong></span>
+        <span>Queue <strong id="queueMs">—</strong></span>
+      </div>
       <div id="offlineHint" class="offline-hint">
         Server unreachable. Start your local backend first: <code>python server.py</code>
       </div>
@@ -222,7 +349,42 @@
       </button>
     </div>
 
-    <div class="footer-note">Tab audio stays audible · Zero cloud APIs</div>
+    <section class="settings-panel" aria-label="Local engine and glossary settings">
+      <div class="field">
+        <label class="field-label" for="sttSelect">German STT Engine</label>
+        <select id="sttSelect">
+          <option value="parakeet">Parakeet TDT v3 (~100 ms · Fastest)</option>
+          <option value="whisper-q4">Whisper Turbo Q4 (~220 ms · Glossary)</option>
+          <option value="whisper-fp16">Whisper Turbo FP16 (Original Baseline)</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="mtSelect">DE → EN Translator</label>
+        <select id="mtSelect">
+          <option value="opus">Opus-MT (~30 ms · Fast Default)</option>
+          <option value="mlx-llm">Qwen 2.5 3B 4-bit (Idiomatic MLX LLM)</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="glossaryInput">
+          <span>Topic / Glossary Hint</span>
+          <span id="glossarySaved" class="field-saved">Saved</span>
+        </label>
+        <div class="glossary-row">
+          <input
+            id="glossaryInput"
+            type="text"
+            placeholder="e.g. Noradrenalin, Elvanse, Kurzgesagt"
+            maxlength="220"
+          />
+          <button id="glossaryApplyBtn" class="btn-apply" type="button">Apply</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="footer-note">Tab audio stays audible · RMS silence gate active</div>
 
     <script src="popup.js"></script>
   </body>

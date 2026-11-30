@@ -1,9 +1,10 @@
 /**
- * Untertitel Studio — In-Page & Fullscreen Frosted Subtitle Overlay
- * Injected into all frames (allFrames: true) with duplicate-injection guard.
- * Supports cross-origin iframe fullscreen handoff, persistent chrome.storage.local
- * preferences + dragged position, live subtitle_draft below latest finalized line,
- * click-German-to-toggle-play, -3s rewind, and Play/Pause controls.
+ * Untertitel Studio — Phase 3 In-Page & Fullscreen Frosted Subtitle Overlay
+ * - Cross-origin iframe fullscreen handoff
+ * - Compact top drag grip + persisted position & preferences in chrome.storage.local
+ * - Toggleable 7-second idle auto-fade (wakes instantly on speech or pointer hover)
+ * - Live subtitle_draft smoothly below latest finalized line
+ * - Hover toolbar: A-/A+, Last 3 Lines, Blur EN, Auto-Fade, -3s, Play/Pause, Hide
  */
 (() => {
   if (window.__untertitelExtLoaded) {
@@ -13,12 +14,14 @@
 
   const STORAGE_KEY = "untertitelOverlayPrefs";
   const IS_TOP_FRAME = window === window.top;
+  const IDLE_FADE_MS = 7000;
 
   const DEFAULT_PREFS = {
     fontSize: 22,
     showLast3: false,
     blurEnglish: false,
-    position: null, // { leftPx: number, topPx: number }
+    autoFade: true,
+    position: null,
   };
 
   const state = {
@@ -30,6 +33,7 @@
     draft: null,
     prefs: { ...DEFAULT_PREFS },
     dragMoved: false,
+    hovered: false,
   };
 
   let rootEl = null;
@@ -39,11 +43,43 @@
   let linesEl = null;
   let last3Btn = null;
   let blurBtn = null;
+  let fadeBtn = null;
   let playPauseBtn = null;
   let restoreBtn = null;
+  let fadeTimer = null;
 
   function clamp(val, min, max) {
     return Math.max(min, Math.min(max, val));
+  }
+
+  function clearFadeTimer() {
+    if (fadeTimer !== null) {
+      clearTimeout(fadeTimer);
+      fadeTimer = null;
+    }
+  }
+
+  function wakeOverlayAndScheduleFade() {
+    if (!rootEl) return;
+    rootEl.classList.remove("ut-idle-faded");
+    clearFadeTimer();
+
+    if (!state.active || state.hidden || !state.prefs.autoFade || state.hovered) {
+      return;
+    }
+    if (state.status.state === "offline" || state.draft) {
+      return;
+    }
+    if (state.subtitles.length === 0) {
+      return;
+    }
+
+    fadeTimer = setTimeout(() => {
+      fadeTimer = null;
+      if (rootEl && state.active && !state.hidden && state.prefs.autoFade && !state.hovered && !state.draft) {
+        rootEl.classList.add("ut-idle-faded");
+      }
+    }, IDLE_FADE_MS);
   }
 
   function isNonIframeFullscreen() {
@@ -76,6 +112,7 @@
               : DEFAULT_PREFS.fontSize,
           showLast3: Boolean(saved.showLast3),
           blurEnglish: Boolean(saved.blurEnglish),
+          autoFade: typeof saved.autoFade === "boolean" ? saved.autoFade : DEFAULT_PREFS.autoFade,
           position:
             saved.position &&
             typeof saved.position.leftPx === "number" &&
@@ -86,6 +123,7 @@
       }
       applyPosition();
       renderOverlay();
+      wakeOverlayAndScheduleFade();
     });
   }
 
@@ -94,12 +132,12 @@
     chrome.storage.local.set({ [STORAGE_KEY]: state.prefs });
     applyPosition();
     renderOverlay();
+    wakeOverlayAndScheduleFade();
   }
 
   function findPrimaryVideo() {
     const videos = Array.from(document.querySelectorAll("video"));
     if (videos.length === 0) return null;
-    // Prefer a playing or largest visible video element
     const playing = videos.find((v) => !v.paused && v.readyState >= 2);
     if (playing) return playing;
     videos.sort((a, b) => {
@@ -173,6 +211,23 @@
     cardEl = document.createElement("div");
     cardEl.className = "ut-card";
 
+    cardEl.addEventListener("mouseenter", () => {
+      state.hovered = true;
+      wakeOverlayAndScheduleFade();
+    });
+    cardEl.addEventListener("mouseleave", () => {
+      state.hovered = false;
+      wakeOverlayAndScheduleFade();
+    });
+
+    // Sleek compact top drag grip
+    const gripRow = document.createElement("div");
+    gripRow.className = "ut-drag-grip-row";
+    gripRow.title = "Drag to reposition subtitles";
+    const gripBar = document.createElement("div");
+    gripBar.className = "ut-drag-grip";
+    gripRow.appendChild(gripBar);
+
     const toolbar = document.createElement("div");
     toolbar.className = "ut-toolbar";
 
@@ -206,11 +261,14 @@
     const plusBtn = makeBtn("A+", "Increase font size", () => {
       savePreferences({ fontSize: clamp(state.prefs.fontSize + 2, 14, 40) });
     });
-    last3Btn = makeBtn("Last 3 Lines", "Toggle last 3 finalized lines", () => {
+    last3Btn = makeBtn("Last 3", "Toggle last 3 finalized lines", () => {
       savePreferences({ showLast3: !state.prefs.showLast3 });
     });
     blurBtn = makeBtn("Blur EN", "Blur English line (reveal on hover)", () => {
       savePreferences({ blurEnglish: !state.prefs.blurEnglish });
+    });
+    fadeBtn = makeBtn("Auto-Fade", "Fade softly after 7s of silence", () => {
+      savePreferences({ autoFade: !state.prefs.autoFade });
     });
     const rewindBtn = makeBtn("-3s", "Rewind video 3 seconds", () => {
       requestVideoAction("rewind3");
@@ -220,16 +278,17 @@
     });
     const hideBtn = makeBtn("Hide", "Hide subtitle overlay", () => {
       state.hidden = true;
+      clearFadeTimer();
       syncMountAndVisibility();
     });
 
-    controls.append(minusBtn, plusBtn, last3Btn, blurBtn, rewindBtn, playPauseBtn, hideBtn);
+    controls.append(minusBtn, plusBtn, last3Btn, blurBtn, fadeBtn, rewindBtn, playPauseBtn, hideBtn);
     toolbar.append(statusGroup, controls);
 
     linesEl = document.createElement("div");
     linesEl.className = "ut-lines";
 
-    cardEl.append(toolbar, linesEl);
+    cardEl.append(gripRow, toolbar, linesEl);
     rootEl.appendChild(cardEl);
 
     restoreBtn = document.createElement("button");
@@ -240,9 +299,10 @@
     restoreBtn.addEventListener("click", () => {
       state.hidden = false;
       syncMountAndVisibility();
+      wakeOverlayAndScheduleFade();
     });
 
-    // Pointer-capture drag handling
+    // Pointer-capture dragging via grip bar or card background (buttons & German click safe)
     let dragging = false;
     let startX = 0;
     let startY = 0;
@@ -260,6 +320,7 @@
       startY = ev.clientY;
       originLeft = rect.left;
       originTop = rect.top;
+      wakeOverlayAndScheduleFade();
 
       cardEl.setPointerCapture(ev.pointerId);
     });
@@ -291,7 +352,7 @@
       try {
         cardEl.releasePointerCapture(ev.pointerId);
       } catch {
-        // ignore if already released
+        // ignore
       }
       if (state.dragMoved) {
         const rect = rootEl.getBoundingClientRect();
@@ -310,6 +371,7 @@
 
   function syncMountAndVisibility() {
     if (!state.active) {
+      clearFadeTimer();
       if (rootEl && rootEl.parentNode) rootEl.parentNode.removeChild(rootEl);
       if (restoreBtn && restoreBtn.parentNode) restoreBtn.parentNode.removeChild(restoreBtn);
       return;
@@ -352,6 +414,7 @@
 
     last3Btn.classList.toggle("ut-active", state.prefs.showLast3);
     blurBtn.classList.toggle("ut-active", state.prefs.blurEnglish);
+    fadeBtn.classList.toggle("ut-active", state.prefs.autoFade);
     updatePlayPauseLabel();
 
     const deSize = state.prefs.fontSize;
@@ -363,7 +426,6 @@
     const hasDraft = Boolean(state.draft && (state.draft.de || state.draft.en));
     linesEl.textContent = "";
 
-    // Keep toolbar visible when offline or waiting with no text
     cardEl.classList.toggle(
       "ut-show-toolbar",
       st === "offline" || (finalizedVisible.length === 0 && !hasDraft)
@@ -408,7 +470,6 @@
       linesEl.appendChild(entryEl);
     });
 
-    // Live in-progress draft displayed smoothly below the latest finalized line
     if (hasDraft) {
       const draftBox = document.createElement("div");
       draftBox.className =
@@ -465,6 +526,7 @@
       state.prefs = { ...DEFAULT_PREFS, ...next };
       applyPosition();
       renderOverlay();
+      wakeOverlayAndScheduleFade();
     }
   });
 
@@ -484,6 +546,7 @@
         loadPreferences();
         syncMountAndVisibility();
         renderOverlay();
+        wakeOverlayAndScheduleFade();
         break;
       }
 
@@ -499,6 +562,9 @@
         if (!state.active) return;
         state.status = message.status || state.status;
         renderOverlay();
+        if (state.status.state === "offline") {
+          wakeOverlayAndScheduleFade();
+        }
         break;
       }
 
@@ -506,6 +572,7 @@
         if (!state.active) return;
         state.draft = message.draft || null;
         renderOverlay();
+        wakeOverlayAndScheduleFade();
         break;
       }
 
@@ -519,6 +586,7 @@
           }
         }
         renderOverlay();
+        wakeOverlayAndScheduleFade();
         break;
       }
 
@@ -526,6 +594,7 @@
         state.subtitles = [];
         state.draft = null;
         renderOverlay();
+        wakeOverlayAndScheduleFade();
         break;
       }
 
@@ -545,7 +614,6 @@
     }
   });
 
-  // Sync if injected while capture is already running
   chrome.runtime.sendMessage({ type: "GET_STATE" }, (resp) => {
     if (chrome.runtime.lastError || !resp || !resp.ok || !resp.state) return;
     if (resp.state.isCapturing) {
@@ -560,6 +628,7 @@
       loadPreferences();
       syncMountAndVisibility();
       renderOverlay();
+      wakeOverlayAndScheduleFade();
     }
   });
 })();

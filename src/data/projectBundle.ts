@@ -41,7 +41,7 @@ export const LOCAL_PROJECT_FILES: LocalProjectFile[] = [
     "server.py",
     "server.py",
     "Python 3.13",
-    "FastAPI + Uvicorn backend with Silero VAD, mlx-whisper large-v3-turbo, hallucination filter, and MarianMT translation",
+    "FastAPI + Uvicorn backend with Silero VAD energy-valley cuts, PriorityQueue, Parakeet-TDT-v3 / Whisper Q4 / FP16, hardened Opus-MT / Qwen 3B 4-bit, glossary prompt & JSONL telemetry",
     serverPyRaw
   ),
   makeFile(
@@ -57,7 +57,7 @@ export const LOCAL_PROJECT_FILES: LocalProjectFile[] = [
     "requirements.txt",
     "requirements.txt",
     "Pip Manifest",
-    "Python 3.13 Apple Silicon arm64 dependencies (excludes webrtcvad & argostranslate)",
+    "Python 3.13 Apple Silicon arm64 dependencies including parakeet-mlx, mlx-whisper & mlx-lm (excludes webrtcvad & argostranslate)",
     requirementsRaw
   ),
   makeFile(
@@ -65,7 +65,7 @@ export const LOCAL_PROJECT_FILES: LocalProjectFile[] = [
     "README.md",
     "README.md",
     "Markdown",
-    "Exact python3 -m venv venv setup, Chrome tab-audio guide, and tuning notes",
+    "Phase 3 python3 -m venv venv setup, live engine switching guide, and JSONL telemetry overview",
     readmeRaw
   ),
 ];

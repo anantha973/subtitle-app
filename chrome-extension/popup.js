@@ -1,8 +1,10 @@
 /**
- * Untertitel Studio — Extension Popup Controller
- * - Displays live server & pipeline status (Listening, Transcribing, Loading, Server Offline)
- * - Toggles Start / Stop Subtitles on the current active tab
- * - Opens Side Panel synchronously inside the user gesture handler
+ * Untertitel Studio — Phase 3 Extension Popup Controller
+ * - Live connection status + STT / MT / Queue latency breakdown
+ * - Live STT engine selector (Parakeet TDT v3, Whisper Q4, Whisper FP16)
+ * - Live Translator selector (Opus-MT, Qwen 2.5 3B 4-bit MLX LLM)
+ * - Live Topic / Glossary hint input persisted in chrome.storage.local
+ * - Synchronous chrome.sidePanel.open() inside click gesture
  */
 
 const toggleBtn = document.getElementById("toggleBtn");
@@ -10,8 +12,18 @@ const sidePanelBtn = document.getElementById("sidePanelBtn");
 const statusDot = document.getElementById("statusDot");
 const statusLabel = document.getElementById("statusLabel");
 const statusDetail = document.getElementById("statusDetail");
+const latencyTotal = document.getElementById("latencyTotal");
+const sttMsEl = document.getElementById("sttMs");
+const mtMsEl = document.getElementById("mtMs");
+const queueMsEl = document.getElementById("queueMs");
 const offlineHint = document.getElementById("offlineHint");
 const errorBox = document.getElementById("errorBox");
+
+const sttSelect = document.getElementById("sttSelect");
+const mtSelect = document.getElementById("mtSelect");
+const glossaryInput = document.getElementById("glossaryInput");
+const glossaryApplyBtn = document.getElementById("glossaryApplyBtn");
+const glossarySaved = document.getElementById("glossarySaved");
 
 let currentTabId = null;
 let currentWindowId = null;
@@ -26,6 +38,37 @@ function showError(msg) {
   }
   errorBox.textContent = msg;
   errorBox.classList.add("visible");
+}
+
+function renderMetrics(metrics) {
+  if (!metrics) {
+    latencyTotal.textContent = "— ms";
+    sttMsEl.textContent = "—";
+    mtMsEl.textContent = "—";
+    queueMsEl.textContent = "—";
+    return;
+  }
+  latencyTotal.textContent = `${metrics.latency_ms ?? 0} ms`;
+  sttMsEl.textContent = `${metrics.stt_ms ?? 0}ms`;
+  mtMsEl.textContent = `${metrics.mt_ms ?? 0}ms`;
+  queueMsEl.textContent = `${metrics.queue_ms ?? 0}ms`;
+}
+
+function renderConfig(config) {
+  if (!config) return;
+  if (config.sttEngine && sttSelect.value !== config.sttEngine) {
+    sttSelect.value = config.sttEngine;
+  }
+  if (config.mtEngine && mtSelect.value !== config.mtEngine) {
+    mtSelect.value = config.mtEngine;
+  }
+  if (
+    typeof config.glossary === "string" &&
+    document.activeElement !== glossaryInput &&
+    glossaryInput.value !== config.glossary
+  ) {
+    glossaryInput.value = config.glossary;
+  }
 }
 
 function renderStatus(status, capturing) {
@@ -52,7 +95,7 @@ function renderStatus(status, capturing) {
     label = "Transcribing";
   } else if (state === "loading") {
     dotClass = "loading";
-    label = "Connecting";
+    label = "Loading Model";
   } else {
     dotClass = serverOnlineWhenIdle ? "listening" : "offline";
     label = serverOnlineWhenIdle ? "Server Ready" : "Server Offline";
@@ -62,7 +105,10 @@ function renderStatus(status, capturing) {
   statusDot.className = `dot ${dotClass}`;
   statusLabel.textContent = label;
   statusDetail.textContent =
-    detail || (capturing ? "Streaming tab audio to 127.0.0.1:8765" : "Click Start Subtitles on any video tab.");
+    detail ||
+    (capturing
+      ? "Streaming tab audio to 127.0.0.1:8765"
+      : "Click Start Subtitles on any video tab.");
   offlineHint.classList.toggle("visible", showOffline);
 }
 
@@ -98,10 +144,25 @@ function applySessionState(sessionState) {
   if (!sessionState) return;
   renderButtons(sessionState.isCapturing);
   renderStatus(sessionState.status, sessionState.isCapturing);
+  renderConfig(sessionState.config);
+  renderMetrics(sessionState.lastMetrics);
+}
+
+function pushConfigUpdate(partial) {
+  chrome.runtime.sendMessage({ type: "UPDATE_CONFIG", config: partial }, (resp) => {
+    if (chrome.runtime.lastError) return;
+    if (resp && resp.state) {
+      applySessionState(resp.state);
+    }
+  });
+}
+
+function flashGlossarySaved() {
+  glossarySaved.classList.add("visible");
+  setTimeout(() => glossarySaved.classList.remove("visible"), 1400);
 }
 
 async function initializePopup() {
-  // Resolve current tab & window immediately so sidePanel.open() stays synchronous on click
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
     if (tabs && tabs[0]) {
       currentTabId = tabs[0].id;
@@ -126,6 +187,27 @@ async function initializePopup() {
   });
 }
 
+sttSelect.addEventListener("change", () => {
+  pushConfigUpdate({ sttEngine: sttSelect.value });
+});
+
+mtSelect.addEventListener("change", () => {
+  pushConfigUpdate({ mtEngine: mtSelect.value });
+});
+
+glossaryApplyBtn.addEventListener("click", () => {
+  pushConfigUpdate({ glossary: glossaryInput.value.trim() });
+  flashGlossarySaved();
+});
+
+glossaryInput.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    pushConfigUpdate({ glossary: glossaryInput.value.trim() });
+    flashGlossarySaved();
+  }
+});
+
 toggleBtn.addEventListener("click", async () => {
   showError("");
   toggleBtn.disabled = true;
@@ -147,6 +229,16 @@ toggleBtn.addEventListener("click", async () => {
         showError("No active browser tab found.");
         return;
       }
+
+      // Ensure latest glossary input is saved before starting
+      await chrome.runtime.sendMessage({
+        type: "UPDATE_CONFIG",
+        config: {
+          sttEngine: sttSelect.value,
+          mtEngine: mtSelect.value,
+          glossary: glossaryInput.value.trim(),
+        },
+      });
 
       const resp = await chrome.runtime.sendMessage({
         type: "START_CAPTURE",
@@ -192,6 +284,11 @@ chrome.runtime.onMessage.addListener((message) => {
     applySessionState(message.state);
   } else if (message.type === "STATUS_EVENT" && message.status) {
     renderStatus(message.status, isCapturing);
+    if (message.config) renderConfig(message.config);
+  } else if (message.type === "SUBTITLE_FINAL_EVENT" && message.metrics) {
+    renderMetrics(message.metrics);
+  } else if (message.type === "SUBTITLE_DRAFT_EVENT" && message.draft) {
+    renderMetrics(message.draft);
   }
 });
 

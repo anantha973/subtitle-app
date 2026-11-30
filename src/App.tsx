@@ -135,7 +135,7 @@ export default function App() {
       {/* Minimal Quiet Footer */}
       <footer className="border-t border-white/6 mt-auto">
         <div className="max-w-6xl mx-auto px-6 py-5 flex flex-wrap items-center justify-between gap-4 text-xs text-[#6E7C91]">
-          <span>Untertitel Studio · Phase 1 Local Server &amp; Phase 2 MV3 Chrome Extension</span>
+          <span>Untertitel Studio · Phase 3 Multi-Engine Local Server &amp; MV3 Chrome Extension</span>
           <span>100% Local Inference · No Cloud APIs or CDNs</span>
         </div>
       </footer>

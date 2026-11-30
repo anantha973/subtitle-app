@@ -27,7 +27,7 @@ const SETUP_STEPS: CommandBlock[] = [
     step: "02",
     title: "Install Apple Silicon arm64 dependencies",
     description:
-      "Installs FastAPI, Uvicorn, Silero VAD (ONNX + PyTorch fallback), mlx-whisper, Transformers, SentencePiece, and Sacremoses without webrtcvad or argostranslate.",
+      "Installs FastAPI, Uvicorn, Silero VAD (ONNX + PyTorch fallback), parakeet-mlx, mlx-whisper, mlx-lm, Transformers, SentencePiece, and Sacremoses without webrtcvad or argostranslate.",
     command: `pip install --upgrade pip\npip install -r requirements.txt`,
   },
   {
@@ -35,31 +35,36 @@ const SETUP_STEPS: CommandBlock[] = [
     step: "03",
     title: "Start the local inference server on port 8765",
     description:
-      "Preloads Silero VAD, mlx-community/whisper-large-v3-turbo (with a 1s Metal warmup), and Helsinki-NLP/opus-mt-de-en before accepting audio.",
+      "Preloads Silero VAD, Parakeet-TDT-v3 (or Whisper Q4 fallback), and hardened Helsinki-NLP/opus-mt-de-en. Alternate STT models and Qwen 2.5 3B 4-bit load lazily when switched from the extension popup.",
     command: `python server.py`,
   },
 ];
 
 const PIPELINE_SPECS = [
   {
-    stage: "Browser Capture",
-    component: "Inline Blob AudioWorklet",
-    spec: "48 kHz stereo → 16 kHz mono Int16 PCM · 512-sample chunks · video track disabled without stopping",
+    stage: "Browser AudioWorklet",
+    component: "RMS Silence Gate + 16k PCM",
+    spec: "48 kHz stereo → 16 kHz mono Int16 PCM · 512-sample chunks · 352 ms hang-time RMS gate pauses idle streaming",
   },
   {
-    stage: "Voice Activity Detection",
-    component: "Silero VAD (ONNX Runtime)",
-    spec: "32 ms frames · 0.50 threshold · 224 ms pre-roll · 448 ms silence flush · 300 ms min · 9.0 s max flush",
+    stage: "VAD & Energy-Valley Cut",
+    component: "Silero VAD + PriorityQueue",
+    spec: "0.50 threshold · 224 ms pre-roll · 192 ms micro-pause (>=2.8s) · 6.0 s cap w/ 384 ms RMS valley cut · zero overlap tail · finals preempt drafts",
   },
   {
     stage: "German Speech-to-Text",
-    component: "mlx-whisper (Metal GPU)",
-    spec: "mlx-community/whisper-large-v3-turbo · language='de' · condition_on_previous_text=False · hallucination filter",
+    component: "Parakeet v3 / Whisper Q4 / FP16",
+    spec: "Live-switchable via popup · Parakeet-TDT-0.6B-v3 (~100 ms, no 30s padding) · Whisper Turbo Q4/FP16 with live glossary initial_prompt",
   },
   {
     stage: "DE → EN Translation",
-    component: "Helsinki-NLP/opus-mt-de-en",
-    spec: "Local MarianMT · punctuation cleanup · rolling 2-utterance clause context · ~35 ms CPU inference",
+    component: "Opus-MT / Qwen 2.5 3B 4-bit",
+    spec: "Hardened Opus-MT (~30 ms, fragment & prefix guards) default · optional lazy-loaded mlx-lm Qwen2.5-3B-4bit for idiomatic finalized subtitles",
+  },
+  {
+    stage: "Session Telemetry",
+    component: "JSONL Per-Session Logs",
+    spec: "logs/session_YYYYMMDD_HHMMSS.jsonl capturing stream_ms, audio_duration_ms, queue_ms, stt_ms, mt_ms, hallucinations & skipped drafts",
   },
 ];
 
@@ -196,14 +201,14 @@ export const MacSetupView: React.FC<MacSetupViewProps> = ({ onDownloadZip }) => 
         </h2>
         <ol className="space-y-2 text-sm text-[#A3B1C6] list-decimal list-inside leading-relaxed">
           <li>
-            Once the terminal prints <code className="font-mono-tabular text-xs text-slate-200">All models preloaded</code>,
-            open <code className="font-mono-tabular text-xs text-slate-200">http://localhost:8765</code> in Google Chrome 116+.
+            Once the terminal prints <code className="font-mono-tabular text-xs text-slate-200">All models ready</code>,
+            open any German YouTube or anime tab with the Chrome extension (or open <code className="font-mono-tabular text-xs text-slate-200">http://localhost:8765</code> for the standalone console).
           </li>
           <li>
-            Click <strong className="text-[#F4F6FA] font-medium">1. Capture Browser Tab Audio</strong>, pick the Chrome tab playing your German video/anime, and confirm <strong className="text-[#F4F6FA] font-medium">“Also share tab audio”</strong> is checked.
+            In the extension popup, choose your STT engine (<strong className="text-[#F4F6FA] font-medium">Parakeet TDT v3</strong>, <strong className="text-[#F4F6FA] font-medium">Whisper Turbo Q4</strong>, or <strong className="text-[#F4F6FA] font-medium">Whisper FP16</strong>), optional <strong className="text-[#F4F6FA] font-medium">Qwen 2.5 3B 4-bit</strong> translator, and topic/glossary hint, then click <strong className="text-[#F4F6FA] font-medium">Start Subtitles</strong>.
           </li>
           <li>
-            Click <strong className="text-[#F4F6FA] font-medium">2. Pop Out Floating Subtitle Window</strong> to position the frosted always-on-top overlay directly over your video player.
+            Every session automatically writes structured latency and hallucination telemetry to <code className="font-mono-tabular text-xs text-slate-200">logs/session_YYYYMMDD_HHMMSS.jsonl</code>.
           </li>
         </ol>
       </section>

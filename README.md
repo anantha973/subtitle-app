@@ -1,14 +1,23 @@
-# Untertitel Studio — 100% Local German → English Live Subtitles (Phase 1)
+# Untertitel Studio — 100% Local German → English Live Subtitles (Phase 3)
 
-Zero-cost, 100% offline live German speech-to-text and English subtitle server engineered for **Apple Silicon Macs (M1–M5, 16 GB RAM)** on **Python 3.13**. No cloud APIs, API keys, or subscriptions required.
+Zero-cost, 100% offline live German speech-to-text and English subtitle pipeline engineered for **Apple Silicon Macs (M1–M5, 16 GB RAM)** on **Python 3.13**. Includes both the FastAPI local inference server and the unpacked Manifest V3 Chrome Extension (`chrome-extension/`).
 
-## Stack Overview
+## Phase 3 Architecture Highlights
 
-- **Backend**: FastAPI + Uvicorn (`http://localhost:8765`)
-- **Voice Activity Detection**: Silero VAD (`silero-vad` with ONNX Runtime + PyTorch fallback), 512-sample (32 ms) frames at 16 kHz, 0.50 threshold, 224 ms pre-roll buffer, 448 ms silence flush, 9 s max segment flush
-- **German Speech-to-Text**: `mlx-whisper` running `mlx-community/whisper-large-v3-turbo` natively on Apple Silicon GPU/Metal (`language="de"`, `condition_on_previous_text=False`)
-- **German → English Translation**: Local Hugging Face `transformers` (`Helsinki-NLP/opus-mt-de-en`, `sentencepiece`, `sacremoses`) with punctuation normalization and rolling clause context
-- **Frontend**: Standalone dark-mode Cinema Obsidian UI with inline `Blob` `AudioWorklet` (48 kHz → 16 kHz mono Int16 PCM) and Chrome **Document Picture-in-Picture** frosted floating subtitle window
+- **Selectable Local German STT Engines** (switchable live from the Chrome Extension popup):
+  - **`parakeet-tdt-0.6b-v3` (`parakeet-mlx`)** — Default ultra-fast (~80–150 ms) FastConformer-TDT engine with native German support and zero 30-second padding overhead
+  - **`whisper-large-v3-turbo-q4` (`mlx-whisper`)** — 4-bit quantized MLX Whisper (~2× faster than FP16) with live `initial_prompt` glossary support for character names and technical terms
+  - **`whisper-large-v3-turbo` (`mlx-whisper`)** — Original FP16 Whisper baseline kept selectable
+- **Dual-Mode German → English Translation**:
+  - **`Helsinki-NLP/opus-mt-de-en`** — Default ultra-fast (~30 ms CPU) translator hardened against 1-word MarianMT hallucinations and prefix-alignment leaks
+  - **`mlx-community/Qwen2.5-3B-Instruct-4bit` (`mlx-lm`)** — Optional lazy-loaded idiomatic translator using 2–3 lines of dialogue + glossary context on finalized utterances (while keeping instant Opus-MT for live drafts)
+- **Energy-Valley Speech Segmentation & Priority Scheduling**:
+  - Silero VAD (ONNX Runtime, 512-sample / 32 ms frames, 0.50 threshold)
+  - 224 ms pre-roll, 192 ms micro-pause early split (after 2.82 s), 288 ms trailing silence flush, and 6.0 s hard cap with 384 ms backward **RMS energy-valley cut** and **zero duplicate overlap tail**
+  - `asyncio.PriorityQueue` ensures finalized utterances preempt stale live drafts
+- **Structured Telemetry & Efficiency**:
+  - Client-side RMS silence gate inside `worklet.js` (352 ms hang-time) pauses PCM streaming during silence/paused video
+  - Per-session JSONL telemetry written to `logs/session_YYYYMMDD_HHMMSS.jsonl` (`stt_ms`, `mt_ms`, `queue_ms`, `audio_duration_ms`, filtered hallucinations, skipped drafts)
 
 ---
 
@@ -29,7 +38,7 @@ pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-> **Note for Python 3.13**: `requirements.txt` intentionally avoids `webrtcvad` and `argostranslate`, which frequently fail native compilation on Python 3.13 arm64.
+> **Note for Python 3.13**: `requirements.txt` intentionally excludes `webrtcvad` and `argostranslate`.
 
 ### 3. Start the local server
 
@@ -37,37 +46,16 @@ pip install -r requirements.txt
 python server.py
 ```
 
-Or run directly with Uvicorn:
-
+Optional environment variable overrides before launch:
 ```bash
-uvicorn server:app --host 127.0.0.1 --port 8765
+SUBTITLE_STT_ENGINE=parakeet SUBTITLE_MT_ENGINE=opus python server.py
 ```
 
-On first launch, the server downloads and warms up:
-1. Silero VAD (~2 MB)
-2. `mlx-community/whisper-large-v3-turbo` (~1.6 GB)
-3. `Helsinki-NLP/opus-mt-de-en` (~300 MB)
-
-Wait until the terminal prints:
-`All models preloaded in X.XXs. Open http://localhost:8765 in Chrome.`
-
 ---
 
-## Using the Live Subtitle UI in Google Chrome
+## Loading the Phase 3 Chrome Extension
 
-1. Open **`http://localhost:8765`** in **Google Chrome** (Chrome 116+ is required for the Document Picture-in-Picture API).
-2. Click **"1. Capture Browser Tab Audio"**.
-3. In Chrome's share sheet, select the **Chrome Tab** playing your German anime or video and ensure **"Also share tab audio"** is checked.
-4. Click **"2. Pop Out Floating Subtitle Window"** to launch the frosted always-on-top overlay over your video player.
-5. Use the toolbar controls inside either window to:
-   - Resize text with **A− / A+**
-   - Toggle **Last 5 Lines** history mode
-   - Toggle **Blur English** for active German listening practice (hover over the blurred English line to reveal it)
-   - **Copy Transcript** or **Clear** from the main page log
-
----
-
-## Tuning Tips
-
-- **Noisy anime soundtracks**: Adjust `VAD_THRESHOLD` in `server.py` (default `0.50`; raise to `0.60–0.65` for loud action scenes, or lower to `0.38` for quiet dialogue).
-- **Memory footprint**: Total unified memory usage at runtime is ~2.2–2.8 GB, leaving ample headroom on a 16 GB Apple Silicon Mac alongside Chrome and video playback.
+1. Open `chrome://extensions` in Google Chrome or Brave.
+2. Enable **Developer mode** (top right) and click **Load unpacked**.
+3. Select the **`chrome-extension/`** folder.
+4. Open any German YouTube or anime tab, click the **Untertitel Studio** toolbar icon, choose your STT engine / translator / optional glossary terms, and click **Start Subtitles**.
