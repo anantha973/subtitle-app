@@ -1,9 +1,8 @@
 /**
- * Untertitel Studio — Phase 3 Extension Popup Controller
- * - Live connection status + STT / MT / Queue latency breakdown
- * - Live STT engine selector (Parakeet TDT v3, Whisper Q4, Whisper FP16)
- * - Live Translator selector (Opus-MT, Qwen 2.5 3B 4-bit MLX LLM)
- * - Live Topic / Glossary hint input persisted in chrome.storage.local
+ * Untertitel Studio — Phase 3.5 Extension Popup Controller
+ * - Rock-steady single-line status (zero layout jump) + live STT / MT / Queue telemetry
+ * - Synced 3-state English toggle (Off/Skipped -> Blur -> On) controlling backend MT skip
+ * - Live STT engine & Translator selectors + persisted Topic / Glossary hint
  * - Synchronous chrome.sidePanel.open() inside click gesture
  */
 
@@ -19,16 +18,21 @@ const queueMsEl = document.getElementById("queueMs");
 const offlineHint = document.getElementById("offlineHint");
 const errorBox = document.getElementById("errorBox");
 
+const englishModeBtn = document.getElementById("englishModeBtn");
 const sttSelect = document.getElementById("sttSelect");
 const mtSelect = document.getElementById("mtSelect");
+const mtPausedNote = document.getElementById("mtPausedNote");
 const glossaryInput = document.getElementById("glossaryInput");
 const glossaryApplyBtn = document.getElementById("glossaryApplyBtn");
 const glossarySaved = document.getElementById("glossarySaved");
+
+const EN_MODES = ["off", "blur", "on"];
 
 let currentTabId = null;
 let currentWindowId = null;
 let isCapturing = false;
 let serverOnlineWhenIdle = true;
+let currentEnglishMode = "off";
 
 function showError(msg) {
   if (!msg) {
@@ -40,17 +44,46 @@ function showError(msg) {
   errorBox.classList.add("visible");
 }
 
+function normalizeEnglishMode(mode) {
+  return EN_MODES.includes(mode) ? mode : "off";
+}
+
+function nextEnglishMode(mode) {
+  const idx = EN_MODES.indexOf(normalizeEnglishMode(mode));
+  return EN_MODES[(idx + 1) % EN_MODES.length];
+}
+
+function renderEnglishMode(mode) {
+  currentEnglishMode = normalizeEnglishMode(mode);
+  englishModeBtn.classList.remove("mode-blur", "mode-on");
+
+  if (currentEnglishMode === "blur") {
+    englishModeBtn.textContent = "Blur (Hover)";
+    englishModeBtn.classList.add("mode-blur");
+  } else if (currentEnglishMode === "on") {
+    englishModeBtn.textContent = "Shown";
+    englishModeBtn.classList.add("mode-on");
+  } else {
+    englishModeBtn.textContent = "Off (Skipped)";
+  }
+
+  const isOff = currentEnglishMode === "off";
+  mtSelect.classList.toggle("dimmed", isOff);
+  mtPausedNote.textContent = isOff ? "Paused while EN is Off" : "Active";
+}
+
 function renderMetrics(metrics) {
   if (!metrics) {
     latencyTotal.textContent = "— ms";
     sttMsEl.textContent = "—";
-    mtMsEl.textContent = "—";
+    mtMsEl.textContent = currentEnglishMode === "off" ? "off" : "—";
     queueMsEl.textContent = "—";
     return;
   }
   latencyTotal.textContent = `${metrics.latency_ms ?? 0} ms`;
   sttMsEl.textContent = `${metrics.stt_ms ?? 0}ms`;
-  mtMsEl.textContent = `${metrics.mt_ms ?? 0}ms`;
+  const mtSkipped = metrics.mt_engine === "off" || (currentEnglishMode === "off" && !metrics.mt_ms);
+  mtMsEl.textContent = mtSkipped ? "off" : `${metrics.mt_ms ?? 0}ms`;
   queueMsEl.textContent = `${metrics.queue_ms ?? 0}ms`;
 }
 
@@ -61,6 +94,9 @@ function renderConfig(config) {
   }
   if (config.mtEngine && mtSelect.value !== config.mtEngine) {
     mtSelect.value = config.mtEngine;
+  }
+  if (config.englishMode) {
+    renderEnglishMode(config.englishMode);
   }
   if (
     typeof config.glossary === "string" &&
@@ -102,13 +138,16 @@ function renderStatus(status, capturing) {
     showOffline = !serverOnlineWhenIdle;
   }
 
-  statusDot.className = `dot ${dotClass}`;
-  statusLabel.textContent = label;
-  statusDetail.textContent =
+  const finalDetail =
     detail ||
     (capturing
       ? "Streaming tab audio to 127.0.0.1:8765"
       : "Click Start Subtitles on any video tab.");
+
+  statusDot.className = `dot ${dotClass}`;
+  statusLabel.textContent = label;
+  statusDetail.textContent = finalDetail;
+  statusDetail.title = finalDetail;
   offlineHint.classList.toggle("visible", showOffline);
 }
 
@@ -143,8 +182,8 @@ async function probeLocalServer() {
 function applySessionState(sessionState) {
   if (!sessionState) return;
   renderButtons(sessionState.isCapturing);
-  renderStatus(sessionState.status, sessionState.isCapturing);
   renderConfig(sessionState.config);
+  renderStatus(sessionState.status, sessionState.isCapturing);
   renderMetrics(sessionState.lastMetrics);
 }
 
@@ -174,6 +213,7 @@ async function initializePopup() {
     if (chrome.runtime.lastError || !resp || !resp.ok) {
       await probeLocalServer();
       renderButtons(false);
+      renderEnglishMode("off");
       renderStatus({ state: "idle", detail: "" }, false);
       return;
     }
@@ -186,6 +226,12 @@ async function initializePopup() {
     applySessionState(resp.state);
   });
 }
+
+englishModeBtn.addEventListener("click", () => {
+  const next = nextEnglishMode(currentEnglishMode);
+  renderEnglishMode(next);
+  pushConfigUpdate({ englishMode: next });
+});
 
 sttSelect.addEventListener("change", () => {
   pushConfigUpdate({ sttEngine: sttSelect.value });
@@ -230,13 +276,14 @@ toggleBtn.addEventListener("click", async () => {
         return;
       }
 
-      // Ensure latest glossary input is saved before starting
+      // Ensure latest settings are persisted before starting capture
       await chrome.runtime.sendMessage({
         type: "UPDATE_CONFIG",
         config: {
           sttEngine: sttSelect.value,
           mtEngine: mtSelect.value,
           glossary: glossaryInput.value.trim(),
+          englishMode: currentEnglishMode,
         },
       });
 

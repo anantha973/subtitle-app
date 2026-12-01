@@ -9,10 +9,13 @@ const OFFSCREEN_URL = "offscreen.html";
 const CONFIG_STORAGE_KEY = "untertitelEngineConfig";
 const MAX_TRANSCRIPT_LINES = 500;
 
+const VALID_ENGLISH_MODES = new Set(["off", "blur", "on"]);
+
 const DEFAULT_CONFIG = {
   sttEngine: "parakeet",
   mtEngine: "opus",
   glossary: "",
+  englishMode: "off",
 };
 
 const session = {
@@ -33,16 +36,29 @@ function formatClock(date) {
   return date.toTimeString().slice(0, 8);
 }
 
+function normalizeEnglishMode(mode) {
+  return VALID_ENGLISH_MODES.has(mode) ? mode : DEFAULT_CONFIG.englishMode;
+}
+
 async function loadSavedConfig() {
   try {
-    const result = await chrome.storage.local.get([CONFIG_STORAGE_KEY]);
+    const result = await chrome.storage.local.get([CONFIG_STORAGE_KEY, "untertitelOverlayPrefs"]);
     const saved = result && result[CONFIG_STORAGE_KEY];
+    const overlayPrefs = result && result.untertitelOverlayPrefs;
     if (saved && typeof saved === "object") {
+      const migratedMode = VALID_ENGLISH_MODES.has(saved.englishMode)
+        ? saved.englishMode
+        : overlayPrefs && VALID_ENGLISH_MODES.has(overlayPrefs.englishMode)
+          ? overlayPrefs.englishMode
+          : DEFAULT_CONFIG.englishMode;
       session.config = {
         sttEngine: saved.sttEngine || DEFAULT_CONFIG.sttEngine,
         mtEngine: saved.mtEngine || DEFAULT_CONFIG.mtEngine,
         glossary: typeof saved.glossary === "string" ? saved.glossary : "",
+        englishMode: migratedMode,
       };
+    } else if (overlayPrefs && VALID_ENGLISH_MODES.has(overlayPrefs.englishMode)) {
+      session.config.englishMode = overlayPrefs.englishMode;
     }
   } catch {
     // Keep defaults
@@ -134,10 +150,12 @@ async function injectOverlayIntoTab(tabId) {
 
 async function updateEngineConfig(partialConfig) {
   await loadSavedConfig();
-  session.config = {
+  const next = {
     ...session.config,
     ...partialConfig,
   };
+  next.englishMode = normalizeEnglishMode(next.englishMode);
+  session.config = next;
   await chrome.storage.local.set({ [CONFIG_STORAGE_KEY]: session.config });
 
   if (session.isCapturing && (await hasOffscreenDocument())) {
@@ -151,6 +169,7 @@ async function updateEngineConfig(partialConfig) {
   }
 
   const snapshot = getStateSnapshot();
+  sendToCapturedTab({ type: "CONFIG_EVENT", config: { ...session.config } });
   broadcastToRuntime({ type: "STATE_UPDATE", state: snapshot });
   return snapshot;
 }
@@ -340,7 +359,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (message.stt_engine) {
         session.config.sttEngine = message.stt_engine;
       }
-      if (message.mt_engine) {
+      if (message.mt_engine === "opus" || message.mt_engine === "mlx-llm") {
         session.config.mtEngine = message.mt_engine;
       }
       const payload = {
@@ -361,6 +380,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         stt_ms: Number(message.stt_ms) || 0,
         mt_ms: Number(message.mt_ms) || 0,
         queue_ms: Number(message.queue_ms) || 0,
+        mt_engine: message.mt_engine || (session.config.englishMode === "off" ? "off" : session.config.mtEngine),
       };
       const payload = {
         type: "SUBTITLE_DRAFT_EVENT",
@@ -381,7 +401,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         mt_ms: Number(message.mt_ms) || 0,
         queue_ms: Number(message.queue_ms) || 0,
         stt_engine: message.stt_engine || session.config.sttEngine,
-        mt_engine: message.mt_engine || session.config.mtEngine,
+        mt_engine: message.mt_engine || (session.config.englishMode === "off" ? "off" : session.config.mtEngine),
         time: formatClock(new Date()),
       };
       session.currentDraft = null;

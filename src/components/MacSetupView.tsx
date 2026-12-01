@@ -59,7 +59,7 @@ const PIPELINE_SPECS = [
   {
     stage: "DE → EN Translation",
     component: "Opus-MT / Qwen 2.5 3B 4-bit",
-    spec: "Hardened Opus-MT (~30 ms, fragment & prefix guards) default · optional lazy-loaded mlx-lm Qwen2.5-3B-4bit for idiomatic finalized subtitles",
+    spec: "Skipped automatically (0 ms) when English is Off · hardened Opus-MT (~30 ms) or lazy-loaded Qwen2.5-3B-4bit when English is Blur/On",
   },
   {
     stage: "Session Telemetry",

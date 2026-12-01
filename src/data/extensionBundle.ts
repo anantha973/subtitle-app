@@ -63,7 +63,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "background.js",
     "background.js",
     "Service Worker",
-    "Coordinates tabCapture, Offscreen Document, persisted STT/MT/glossary config, live STT/MT/Queue metrics, all-frame injection & fullscreen lock",
+    "Coordinates tabCapture, Offscreen Document, auto-reinject on tab navigation, synced STT/MT/glossary/englishMode config & live metrics",
     backgroundRaw
   ),
   makeExtFile(
@@ -79,7 +79,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "offscreen.js",
     "offscreen.js",
     "JavaScript",
-    "Captures tab audio to speakers + worklet.js, sends live JSON config frames on connect/update, streams PCM & auto-reconnects every 2s",
+    "Captures tab audio to speakers + worklet.js, sends live JSON config (including translate_en skip) on connect/update & auto-reconnects every 2s",
     offscreenJsRaw
   ),
   makeExtFile(
@@ -95,7 +95,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "content.js",
     "content.js",
     "Content Script",
-    "Draggable frosted overlay with top drag grip, toggleable 7s auto-fade, fullscreen iframe handoff, persisted prefs, -3s rewind & click-DE Play/Pause",
+    "Detached floating hover dock, smooth height-eased tile, numeric − 22 + stepper, 3-state EN cycle, offline-only alert & Alt+H/E/± shortcuts",
     contentJsRaw
   ),
   makeExtFile(
@@ -103,7 +103,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "content.css",
     "content.css",
     "CSS",
-    "Isolated Cinema Obsidian blur(14px) overlay styling with drag grip, smooth idle auto-fade, soft blue draft tint & hover-reveal English blur",
+    "Airy translucent cinema glass (blur 18px) with dual-shadow white text legibility, detached hover dock, smooth height clip & idle auto-fade",
     contentCssRaw
   ),
   makeExtFile(
@@ -111,7 +111,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "popup.html",
     "popup.html",
     "HTML / CSS",
-    "Zero-CDN dark popup UI with STT/MT engine selectors, Topic/Glossary hint input, and live STT · MT · Queue latency readout",
+    "Rock-steady zero-jump dark popup with single-line status, synced 3-state English toggle, engine selectors, glossary hint & timing readout",
     popupHtmlRaw
   ),
   makeExtFile(
@@ -119,7 +119,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "popup.js",
     "popup.js",
     "JavaScript",
-    "Probes 127.0.0.1:8765, persists engine/glossary settings, renders live timing breakdowns & opens Side Panel synchronously",
+    "Probes 127.0.0.1:8765, syncs 3-state English mode & engines, renders STT/MT/Queue breakdown (including MT off) & opens Side Panel",
     popupJsRaw
   ),
   makeExtFile(
@@ -135,7 +135,7 @@ export const CHROME_EXTENSION_FILES: ExtensionTextFile[] = [
     "sidepanel.js",
     "sidepanel.js",
     "JavaScript",
-    "Appends finalized subtitle entries with timestamps and STT + MT latency breakdown badges (ignoring drafts), plus Copy & Clear",
+    "Appends finalized subtitle entries cleanly (omitting English when skipped, showing MT off) with Copy & Clear",
     sidepanelJsRaw
   ),
   makeExtFile(

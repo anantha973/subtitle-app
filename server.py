@@ -676,10 +676,11 @@ class LocalInferenceEngine:
         mt_engine: str,
         glossary: str,
         is_draft: bool = False,
+        translate_en: bool = True,
     ) -> dict[str, Any]:
-        """Run selected STT -> hallucination filter -> selected MT with timing breakdown."""
+        """Run selected STT -> hallucination filter -> optional MT with timing breakdown."""
         actual_stt = self.ensure_stt_engine(stt_engine)
-        actual_mt = self.ensure_mt_engine(mt_engine)
+        actual_mt = self.ensure_mt_engine(mt_engine) if translate_en else "off"
 
         t_stt_start = time.perf_counter()
         if actual_stt == "parakeet":
@@ -701,6 +702,21 @@ class LocalInferenceEngine:
                 "mt_ms": 0,
                 "stt_engine": actual_stt,
                 "mt_engine": actual_mt,
+            }
+
+        # When English translation is turned off, skip MT completely to save CPU/GPU
+        # while still appending German dialogue to rolling_history for instant context later.
+        if not translate_en:
+            if not is_draft:
+                rolling_history.append(cleaned_de)
+            return {
+                "filtered": False,
+                "de": cleaned_de,
+                "en": "",
+                "stt_ms": stt_ms,
+                "mt_ms": 0,
+                "stt_engine": actual_stt,
+                "mt_engine": "off",
             }
 
         # 80/20 speed trick: always use instant 30 ms Opus-MT for live drafts,
@@ -976,12 +992,17 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         while not engine.ready:
             await asyncio.sleep(0.2)
 
-    session_cfg = {
+    session_cfg: dict[str, Any] = {
         "stt_engine": engine.active_stt_engine,
         "mt_engine": engine.active_mt_engine,
         "glossary": "",
+        "translate_en": True,  # Default True for legacy clients; extension sends explicit bool
     }
     telemetry.log("session_start", **session_cfg)
+
+    def listening_detail() -> str:
+        mt_label = session_cfg["mt_engine"] if session_cfg["translate_en"] else "EN off"
+        return f"Listening ({session_cfg['stt_engine']} · {mt_label})"
 
     session_vad = engine.create_session_vad()
     segmenter = SpeechSegmenter(vad_model=session_vad, threshold=VAD_THRESHOLD)
@@ -1065,6 +1086,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     session_cfg["mt_engine"],
                     session_cfg["glossary"],
                     job.is_draft,
+                    bool(session_cfg["translate_en"]),
                 )
 
                 if out.get("filtered"):
@@ -1098,6 +1120,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                                 latency_ms=latency_ms,
                                 stt_engine=out["stt_engine"],
                                 mt_engine=out["mt_engine"],
+                                translate_en=bool(session_cfg["translate_en"]),
                                 de=de_text,
                                 en=en_text,
                             )
@@ -1110,12 +1133,13 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                                     "stt_ms": stt_ms,
                                     "mt_ms": mt_ms,
                                     "queue_ms": queue_ms,
+                                    "mt_engine": out["mt_engine"],
                                 }
                             )
                     else:
                         subtitle_counter += 1
                         logger.info(
-                            "[#%d | %d ms (STT %d + MT %d | Q %d) | %s/%s] DE: %s -> EN: %s",
+                            "[#%d | %d ms (STT %d + MT %d | Q %d) | %s/%s] DE: %s%s",
                             subtitle_counter,
                             latency_ms,
                             stt_ms,
@@ -1124,7 +1148,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                             out["stt_engine"],
                             out["mt_engine"],
                             de_text,
-                            en_text,
+                            f" -> EN: {en_text}" if en_text else " (EN off)",
                         )
                         telemetry.log(
                             "subtitle",
@@ -1137,6 +1161,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                             latency_ms=latency_ms,
                             stt_engine=out["stt_engine"],
                             mt_engine=out["mt_engine"],
+                            translate_en=bool(session_cfg["translate_en"]),
                             de=de_text,
                             en=en_text,
                         )
@@ -1166,9 +1191,10 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         {
                             "type": "status",
                             "state": "listening",
-                            "detail": f"Listening ({session_cfg['stt_engine']} · {session_cfg['mt_engine']})",
+                            "detail": listening_detail(),
                             "stt_engine": session_cfg["stt_engine"],
                             "mt_engine": session_cfg["mt_engine"],
+                            "translate_en": bool(session_cfg["translate_en"]),
                         }
                     )
 
@@ -1178,9 +1204,10 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         {
             "type": "status",
             "state": "listening",
-            "detail": f"Listening ({session_cfg['stt_engine']} · {session_cfg['mt_engine']})",
+            "detail": listening_detail(),
             "stt_engine": session_cfg["stt_engine"],
             "mt_engine": session_cfg["mt_engine"],
+            "translate_en": bool(session_cfg["translate_en"]),
         }
     )
 
@@ -1190,7 +1217,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             if message["type"] == "websocket.disconnect":
                 break
 
-            # Optional JSON control messages (engine switches & glossary hints)
+            # Optional JSON control messages (engine switches, translate_en & glossary hints)
             text_payload = message.get("text")
             if text_payload:
                 try:
@@ -1199,56 +1226,80 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         req_stt = cfg.get("stt_engine", session_cfg["stt_engine"])
                         req_mt = cfg.get("mt_engine", session_cfg["mt_engine"])
                         req_glossary = str(cfg.get("glossary", session_cfg["glossary"]))[:240]
-
-                        changed_model = (
-                            req_stt != session_cfg["stt_engine"]
-                            or req_mt != session_cfg["mt_engine"]
+                        req_translate_en = (
+                            bool(cfg["translate_en"])
+                            if "translate_en" in cfg
+                            else bool(session_cfg["translate_en"])
                         )
+
+                        prev_stt = session_cfg["stt_engine"]
+                        prev_mt = session_cfg["mt_engine"]
+                        prev_translate = bool(session_cfg["translate_en"])
+
                         if req_stt in VALID_STT_ENGINES:
                             session_cfg["stt_engine"] = req_stt
                         if req_mt in VALID_MT_ENGINES:
                             session_cfg["mt_engine"] = req_mt
                         session_cfg["glossary"] = req_glossary
+                        session_cfg["translate_en"] = req_translate_en
+
+                        stt_changed = session_cfg["stt_engine"] != prev_stt
+                        mt_needs_load = session_cfg["translate_en"] and (
+                            session_cfg["mt_engine"] != prev_mt
+                            or (not prev_translate and session_cfg["mt_engine"] == "mlx-llm")
+                        )
+                        mt_should_unload_llm = (
+                            session_cfg["mt_engine"] == "opus" and engine.llm_model is not None
+                        )
 
                         telemetry.log("config_change", **session_cfg)
                         logger.info(
-                            "Session config updated: STT=%s | MT=%s | glossary=%r",
+                            "Session config updated: STT=%s | MT=%s | translate_en=%s | glossary=%r",
                             session_cfg["stt_engine"],
                             session_cfg["mt_engine"],
+                            session_cfg["translate_en"],
                             session_cfg["glossary"],
                         )
 
-                        if changed_model:
+                        if stt_changed or mt_needs_load or mt_should_unload_llm:
                             await safe_send(
                                 {
                                     "type": "status",
                                     "state": "loading",
-                                    "detail": f"Switching to {session_cfg['stt_engine']} + {session_cfg['mt_engine']}...",
+                                    "detail": (
+                                        f"Loading {session_cfg['stt_engine']}..."
+                                        if stt_changed
+                                        else f"Loading {session_cfg['mt_engine']}..."
+                                    ),
                                     "stt_engine": session_cfg["stt_engine"],
                                     "mt_engine": session_cfg["mt_engine"],
+                                    "translate_en": bool(session_cfg["translate_en"]),
                                 }
                             )
                             loop = asyncio.get_running_loop()
-                            actual_stt = await loop.run_in_executor(
-                                engine.executor,
-                                engine.ensure_stt_engine,
-                                session_cfg["stt_engine"],
-                            )
-                            actual_mt = await loop.run_in_executor(
-                                engine.executor,
-                                engine.ensure_mt_engine,
-                                session_cfg["mt_engine"],
-                            )
-                            session_cfg["stt_engine"] = actual_stt
-                            session_cfg["mt_engine"] = actual_mt
+                            if stt_changed:
+                                actual_stt = await loop.run_in_executor(
+                                    engine.executor,
+                                    engine.ensure_stt_engine,
+                                    session_cfg["stt_engine"],
+                                )
+                                session_cfg["stt_engine"] = actual_stt
+                            if mt_needs_load or mt_should_unload_llm:
+                                actual_mt = await loop.run_in_executor(
+                                    engine.executor,
+                                    engine.ensure_mt_engine,
+                                    session_cfg["mt_engine"],
+                                )
+                                session_cfg["mt_engine"] = actual_mt
 
                         await safe_send(
                             {
                                 "type": "status",
                                 "state": "listening",
-                                "detail": f"Listening ({session_cfg['stt_engine']} · {session_cfg['mt_engine']})",
+                                "detail": listening_detail(),
                                 "stt_engine": session_cfg["stt_engine"],
                                 "mt_engine": session_cfg["mt_engine"],
+                                "translate_en": bool(session_cfg["translate_en"]),
                             }
                         )
                 except Exception as exc:

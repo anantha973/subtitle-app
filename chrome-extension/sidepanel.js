@@ -33,10 +33,15 @@ function createRowElement(item) {
 
   const latencyEl = document.createElement("span");
   latencyEl.className = "latency-badge";
+  const mtSkipped = item.mt_engine === "off" || (!item.en && !item.mt_ms);
   const hasBreakdown = typeof item.stt_ms === "number" && item.stt_ms > 0;
-  latencyEl.textContent = hasBreakdown
-    ? `${item.latency_ms ?? 0} ms (STT ${item.stt_ms} + MT ${item.mt_ms ?? 0})`
-    : `${item.latency_ms ?? 0} ms`;
+  if (hasBreakdown && mtSkipped) {
+    latencyEl.textContent = `${item.latency_ms ?? 0} ms (STT ${item.stt_ms} · MT off)`;
+  } else if (hasBreakdown) {
+    latencyEl.textContent = `${item.latency_ms ?? 0} ms (STT ${item.stt_ms} + MT ${item.mt_ms ?? 0})`;
+  } else {
+    latencyEl.textContent = `${item.latency_ms ?? 0} ms`;
+  }
   if (typeof item.queue_ms === "number") {
     latencyEl.title = `Queue wait: ${item.queue_ms} ms`;
   }
@@ -47,11 +52,15 @@ function createRowElement(item) {
   deEl.className = "line-de";
   deEl.textContent = item.de || "";
 
-  const enEl = document.createElement("p");
-  enEl.className = "line-en";
-  enEl.textContent = item.en || "";
+  row.append(meta, deEl);
 
-  row.append(meta, deEl, enEl);
+  if (item.en) {
+    const enEl = document.createElement("p");
+    enEl.className = "line-en";
+    enEl.textContent = item.en;
+    row.appendChild(enEl);
+  }
+
   return row;
 }
 
@@ -106,7 +115,11 @@ function appendEntry(item) {
 copyBtn.addEventListener("click", async () => {
   if (transcript.length === 0) return;
   const formatted = transcript
-    .map((s) => `[${s.time}] DE: ${s.de}\n           EN: ${s.en} (${s.latency_ms} ms)`)
+    .map((s) =>
+      s.en
+        ? `[${s.time}] DE: ${s.de}\n           EN: ${s.en} (${s.latency_ms} ms)`
+        : `[${s.time}] DE: ${s.de} (${s.latency_ms} ms)`
+    )
     .join("\n\n");
   try {
     await navigator.clipboard.writeText(formatted);

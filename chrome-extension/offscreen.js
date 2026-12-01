@@ -24,6 +24,7 @@ let currentConfig = {
   sttEngine: "parakeet",
   mtEngine: "opus",
   glossary: "",
+  englishMode: "off",
 };
 
 function sendToBackground(payload) {
@@ -43,6 +44,7 @@ function pushConfigOverSocket() {
         stt_engine: currentConfig.sttEngine || "parakeet",
         mt_engine: currentConfig.mtEngine || "opus",
         glossary: currentConfig.glossary || "",
+        translate_en: currentConfig.englishMode !== "off",
       })
     );
   } catch {
@@ -129,6 +131,7 @@ function connectWebSocket() {
             stt_ms: Number(msg.stt_ms) || 0,
             mt_ms: Number(msg.mt_ms) || 0,
             queue_ms: Number(msg.queue_ms) || 0,
+            mt_engine: msg.mt_engine,
           });
         } else if (msg.type === "subtitle") {
           sendToBackground({
