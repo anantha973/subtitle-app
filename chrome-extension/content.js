@@ -126,10 +126,36 @@
 
   function getFullscreenMountElement() {
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-    if (fsEl && fsEl.tagName !== "IFRAME") {
-      return fsEl;
+    if (!fsEl || fsEl.tagName === "IFRAME" || fsEl.tagName === "VIDEO" || fsEl.shadowRoot) {
+      return null;
     }
-    return null;
+    return fsEl;
+  }
+
+  function promotePopover(el, forceRepromote = false) {
+    if (!el || typeof el.showPopover !== "function") return;
+    try {
+      const isOpen = el.matches(":popover-open");
+      if (isOpen && forceRepromote) {
+        el.hidePopover();
+        el.showPopover();
+      } else if (!isOpen) {
+        el.showPopover();
+      }
+    } catch {
+      // Fallback safely to fixed z-index positioning if Popover API is unavailable
+    }
+  }
+
+  function dismissPopover(el) {
+    if (!el || typeof el.hidePopover !== "function") return;
+    try {
+      if (el.matches(":popover-open")) {
+        el.hidePopover();
+      }
+    } catch {
+      // ignore
+    }
   }
 
   function shouldShowInThisFrame() {
@@ -325,6 +351,7 @@
 
     rootEl = document.createElement("div");
     rootEl.id = "ut-ext-root";
+    rootEl.setAttribute("popover", "manual");
     rootEl.className = "ut-invisible";
 
     rootEl.addEventListener("mouseenter", () => {
@@ -456,6 +483,7 @@
 
     restoreBtn = document.createElement("button");
     restoreBtn.id = "ut-ext-restore";
+    restoreBtn.setAttribute("popover", "manual");
     restoreBtn.type = "button";
     restoreBtn.className = "ut-invisible";
     restoreBtn.textContent = "Show Subtitles";
@@ -547,10 +575,12 @@
     });
   }
 
-  function syncMountAndVisibility() {
+  function syncMountAndVisibility(forceRepromote = false) {
     if (!state.active) {
       clearFadeTimer();
       state.heightInitialized = false;
+      dismissPopover(rootEl);
+      dismissPopover(restoreBtn);
       if (rootEl && rootEl.parentNode) rootEl.parentNode.removeChild(rootEl);
       if (restoreBtn && restoreBtn.parentNode) restoreBtn.parentNode.removeChild(restoreBtn);
       return;
@@ -560,26 +590,37 @@
 
     const fsMount = getFullscreenMountElement();
     const mountParent = fsMount || document.documentElement || document.body;
+    let moved = false;
     if (mountParent && rootEl.parentNode !== mountParent) {
+      dismissPopover(rootEl);
       mountParent.appendChild(rootEl);
+      moved = true;
     }
     if (mountParent && restoreBtn.parentNode !== mountParent) {
+      dismissPopover(restoreBtn);
       mountParent.appendChild(restoreBtn);
+      moved = true;
     }
 
     const visibleHere = shouldShowInThisFrame();
     if (!visibleHere) {
+      dismissPopover(rootEl);
+      dismissPopover(restoreBtn);
       rootEl.classList.add("ut-invisible");
       restoreBtn.classList.add("ut-invisible");
       return;
     }
 
     if (state.hidden) {
+      dismissPopover(rootEl);
       rootEl.classList.add("ut-invisible");
       restoreBtn.classList.remove("ut-invisible");
+      promotePopover(restoreBtn, forceRepromote || moved);
     } else {
+      dismissPopover(restoreBtn);
       rootEl.classList.remove("ut-invisible");
       restoreBtn.classList.add("ut-invisible");
+      promotePopover(rootEl, forceRepromote || moved);
       applyPosition();
       syncSmoothHeight(true);
     }
@@ -766,13 +807,19 @@
   });
 
   function handleFullscreenChange() {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
     const activeNonIframe = isNonIframeFullscreen();
     if (!IS_TOP_FRAME) {
       chrome.runtime
         .sendMessage({ type: "FULLSCREEN_STATE", active: activeNonIframe })
         .catch(() => {});
+    } else if (fsEl && fsEl.tagName === "IFRAME" && state.active) {
+      chrome.runtime.sendMessage({ type: "ENSURE_TAB_INJECTED" }).catch(() => {});
     }
-    syncMountAndVisibility();
+    syncMountAndVisibility(true);
+    if (state.active && !state.hidden) {
+      wakeOverlayAndScheduleFade();
+    }
   }
 
   document.addEventListener("fullscreenchange", handleFullscreenChange);
@@ -827,7 +874,10 @@
         }
         ensureDomCreated();
         loadPreferences();
-        syncMountAndVisibility();
+        if (!IS_TOP_FRAME && isNonIframeFullscreen()) {
+          chrome.runtime.sendMessage({ type: "FULLSCREEN_STATE", active: true }).catch(() => {});
+        }
+        syncMountAndVisibility(true);
         renderOverlay(true);
         wakeOverlayAndScheduleFade();
         break;
@@ -925,7 +975,10 @@
       }
       ensureDomCreated();
       loadPreferences();
-      syncMountAndVisibility();
+      if (!IS_TOP_FRAME && isNonIframeFullscreen()) {
+        chrome.runtime.sendMessage({ type: "FULLSCREEN_STATE", active: true }).catch(() => {});
+      }
+      syncMountAndVisibility(true);
       renderOverlay(true);
       wakeOverlayAndScheduleFade();
     }

@@ -512,6 +512,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
     }
 
+    case "ENSURE_TAB_INJECTED": {
+      if (session.isCapturing && sender.tab && sender.tab.id === session.activeTabId) {
+        injectOverlayIntoTab(sender.tab.id).catch(() => {});
+      }
+      return false;
+    }
+
     case "VIDEO_CONTROL_REQUEST": {
       if (sender.tab && sender.tab.id === session.activeTabId) {
         sendToCapturedTab({

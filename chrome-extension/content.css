@@ -4,8 +4,16 @@
   all: initial;
   position: fixed;
   z-index: 2147483647;
+  inset: auto;
+  top: auto;
+  right: auto;
   left: 50%;
   bottom: 40px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  overflow: visible;
   transform: translateX(-50%);
   width: min(720px, calc(100vw - 32px));
   max-width: 92vw;
@@ -15,6 +23,11 @@
   pointer-events: auto;
   box-sizing: border-box;
   transition: opacity 300ms ease;
+}
+
+#ut-ext-root::backdrop,
+#ut-ext-restore::backdrop {
+  display: none;
 }
 
 #ut-ext-root.ut-custom-pos {
@@ -405,8 +418,12 @@
   all: initial;
   position: fixed;
   z-index: 2147483647;
+  inset: auto;
+  top: auto;
+  left: auto;
   right: 20px;
   bottom: 20px;
+  margin: 0;
   padding: 7px 12px;
   border-radius: 10px;
   background: rgba(12, 16, 24, 0.62);
