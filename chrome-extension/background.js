@@ -7,6 +7,7 @@
 
 const OFFSCREEN_URL = "offscreen.html";
 const CONFIG_STORAGE_KEY = "untertitelEngineConfig";
+const SESSION_STORAGE_KEY = "untertitelActiveSession";
 const MAX_TRANSCRIPT_LINES = 500;
 
 const VALID_ENGLISH_MODES = new Set(["off", "blur", "on"]);
@@ -84,8 +85,17 @@ function broadcastToRuntime(message) {
 }
 
 function sendToCapturedTab(message) {
-  if (session.activeTabId === null) return;
-  chrome.tabs.sendMessage(session.activeTabId, message).catch(() => {});
+  if (session.activeTabId !== null) {
+    chrome.tabs.sendMessage(session.activeTabId, message).catch(() => {});
+    return;
+  }
+  bootReady
+    .then(() => {
+      if (session.activeTabId !== null) {
+        chrome.tabs.sendMessage(session.activeTabId, message).catch(() => {});
+      }
+    })
+    .catch(() => {});
 }
 
 async function hasOffscreenDocument() {
@@ -119,7 +129,43 @@ async function ensureOffscreenDocument() {
   }
 }
 
+async function saveSessionRuntime() {
+  try {
+    if (!chrome.storage || !chrome.storage.session) return;
+    await chrome.storage.session.set({
+      [SESSION_STORAGE_KEY]: {
+        isCapturing: session.isCapturing,
+        activeTabId: session.activeTabId,
+      },
+    });
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function hydrateSessionRuntime() {
+  if (session.isCapturing && session.activeTabId !== null) {
+    return;
+  }
+  try {
+    if (!chrome.storage || !chrome.storage.session) return;
+    const res = await chrome.storage.session.get([SESSION_STORAGE_KEY]);
+    const saved = res && res[SESSION_STORAGE_KEY];
+    if (saved && saved.isCapturing && typeof saved.activeTabId === "number") {
+      if (await hasOffscreenDocument()) {
+        session.isCapturing = true;
+        session.activeTabId = saved.activeTabId;
+      } else {
+        await chrome.storage.session.remove([SESSION_STORAGE_KEY]);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 async function closeOffscreenDocumentIfExists() {
+  let closed = false;
   try {
     if (await hasOffscreenDocument()) {
       try {
@@ -131,10 +177,12 @@ async function closeOffscreenDocumentIfExists() {
         // ignore
       }
       await chrome.offscreen.closeDocument();
+      closed = true;
     }
   } catch {
     // ignore
   }
+  return closed;
 }
 
 async function injectOverlayIntoTab(tabId) {
@@ -175,10 +223,19 @@ async function updateEngineConfig(partialConfig) {
 }
 
 async function startSubtitlesForTab(tabId) {
+  await bootReady;
   await loadSavedConfig();
+  await hydrateSessionRuntime();
 
   if (session.isCapturing) {
     await stopSubtitles();
+    await new Promise((resolve) => setTimeout(resolve, 180));
+  } else {
+    // Always tear down any orphaned offscreen document left after SW sleep
+    const closedOrphan = await closeOffscreenDocumentIfExists();
+    if (closedOrphan) {
+      await new Promise((resolve) => setTimeout(resolve, 180));
+    }
   }
 
   try {
@@ -192,13 +249,18 @@ async function startSubtitlesForTab(tabId) {
   const streamId = await new Promise((resolve, reject) => {
     chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }, (id) => {
       if (chrome.runtime.lastError || !id) {
-        reject(
-          new Error(
-            chrome.runtime.lastError
-              ? chrome.runtime.lastError.message
-              : "Failed to acquire tabCapture stream ID."
-          )
-        );
+        const rawMsg = chrome.runtime.lastError
+          ? chrome.runtime.lastError.message
+          : "Failed to acquire tabCapture stream ID.";
+        if (rawMsg.toLowerCase().includes("active stream")) {
+          reject(
+            new Error(
+              "This tab still has an active capture stream (usually after reloading the extension or sharing via localhost). Refresh this video tab (⌘R) once, then click Start Subtitles."
+            )
+          );
+        } else {
+          reject(new Error(rawMsg));
+        }
         return;
       }
       resolve(id);
@@ -216,6 +278,7 @@ async function startSubtitlesForTab(tabId) {
     state: "loading",
     detail: "Connecting to ws://127.0.0.1:8765/ws...",
   };
+  await saveSessionRuntime();
 
   const startResp = await chrome.runtime.sendMessage({
     target: "offscreen",
@@ -229,6 +292,7 @@ async function startSubtitlesForTab(tabId) {
     session.isCapturing = false;
     session.activeTabId = null;
     session.status = { state: "idle", detail: "Ready to capture active tab" };
+    await saveSessionRuntime();
     await closeOffscreenDocumentIfExists();
     throw new Error(
       (startResp && startResp.error) || "Offscreen audio capture failed to initialize."
@@ -249,6 +313,7 @@ async function startSubtitlesForTab(tabId) {
 }
 
 async function stopSubtitles() {
+  await bootReady;
   const prevTabId = session.activeTabId;
 
   await closeOffscreenDocumentIfExists();
@@ -265,6 +330,7 @@ async function stopSubtitles() {
     state: "idle",
     detail: "Stopped · Ready to capture",
   };
+  await saveSessionRuntime();
 
   broadcastToRuntime({
     type: "STATE_UPDATE",
@@ -274,13 +340,15 @@ async function stopSubtitles() {
   return getStateSnapshot();
 }
 
-chrome.tabs.onRemoved.addListener((tabId) => {
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  await bootReady;
   if (session.isCapturing && session.activeTabId === tabId) {
     stopSubtitles().catch(() => {});
   }
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
+  await bootReady;
   if (
     session.isCapturing &&
     session.activeTabId === tabId &&
@@ -291,8 +359,8 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   }
 });
 
-// Hydrate saved engine config on service worker boot
-loadSavedConfig();
+// Hydrate saved engine config and active capture session on service worker boot
+const bootReady = Promise.all([loadSavedConfig(), hydrateSessionRuntime()]);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || message.target === "offscreen") {
@@ -301,7 +369,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   switch (message.type) {
     case "GET_STATE": {
-      loadSavedConfig()
+      bootReady
+        .then(() => Promise.all([loadSavedConfig(), hydrateSessionRuntime()]))
         .then(() => sendResponse({ ok: true, state: getStateSnapshot() }))
         .catch(() => sendResponse({ ok: true, state: getStateSnapshot() }));
       return true;
@@ -428,9 +497,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     case "OFFSCREEN_STREAM_ENDED": {
-      if (session.isCapturing) {
-        stopSubtitles().catch(() => {});
-      }
+      stopSubtitles().catch(() => {});
       return false;
     }
 
