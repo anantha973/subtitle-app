@@ -55,6 +55,60 @@
   let fadeTimer = null;
   let dockPeekTimer = null;
 
+  function isContextValid() {
+    try {
+      return Boolean(typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id);
+    } catch {
+      return false;
+    }
+  }
+
+  function safeSendMessage(payload, callback) {
+    if (!isContextValid()) {
+      destroyOverlayDom();
+      return;
+    }
+    try {
+      if (typeof callback === "function") {
+        chrome.runtime.sendMessage(payload, (resp) => {
+          if (chrome.runtime.lastError) return;
+          callback(resp);
+        });
+      } else {
+        const res = chrome.runtime.sendMessage(payload);
+        if (res && typeof res.catch === "function") {
+          res.catch(() => {});
+        }
+      }
+    } catch {
+      destroyOverlayDom();
+    }
+  }
+
+  function safeStorageGet(keys, callback) {
+    if (!isContextValid()) return;
+    try {
+      chrome.storage.local.get(keys, (result) => {
+        if (chrome.runtime.lastError) return;
+        callback(result);
+      });
+    } catch {
+      // ignore if extension context invalidated
+    }
+  }
+
+  function safeStorageSet(obj) {
+    if (!isContextValid()) return;
+    try {
+      const res = chrome.storage.local.set(obj);
+      if (res && typeof res.catch === "function") {
+        res.catch(() => {});
+      }
+    } catch {
+      // ignore if extension context invalidated
+    }
+  }
+
   function clamp(val, min, max) {
     return Math.max(min, Math.min(max, val));
   }
@@ -220,7 +274,7 @@
   }
 
   function loadPreferences() {
-    chrome.storage.local.get([PREFS_STORAGE_KEY, CONFIG_STORAGE_KEY], (result) => {
+    safeStorageGet([PREFS_STORAGE_KEY, CONFIG_STORAGE_KEY], (result) => {
       const saved = result && result[PREFS_STORAGE_KEY];
       const cfg = result && result[CONFIG_STORAGE_KEY];
 
@@ -267,15 +321,13 @@
         partial.englishMode !== undefined ? partial.englishMode : state.prefs.englishMode
       ),
     };
-    chrome.storage.local.set({ [PREFS_STORAGE_KEY]: state.prefs });
+    safeStorageSet({ [PREFS_STORAGE_KEY]: state.prefs });
 
     if (syncConfigToServer || state.prefs.englishMode !== prevEnMode) {
-      chrome.runtime
-        .sendMessage({
-          type: "UPDATE_CONFIG",
-          config: { englishMode: state.prefs.englishMode },
-        })
-        .catch(() => {});
+      safeSendMessage({
+        type: "UPDATE_CONFIG",
+        config: { englishMode: state.prefs.englishMode },
+      });
     }
 
     applyPosition();
@@ -317,9 +369,7 @@
 
   function requestVideoAction(action) {
     if (!executeVideoActionLocally(action)) {
-      chrome.runtime
-        .sendMessage({ type: "VIDEO_CONTROL_REQUEST", action })
-        .catch(() => {});
+      safeSendMessage({ type: "VIDEO_CONTROL_REQUEST", action });
     }
   }
 
@@ -493,14 +543,8 @@
         state.active = false;
         state.hidden = false;
         state.draft = null;
+        safeSendMessage({ type: "STOP_CAPTURE" });
         destroyOverlayDom();
-        try {
-          if (chrome.runtime && chrome.runtime.id) {
-            chrome.runtime.sendMessage({ type: "STOP_CAPTURE" }).catch(() => {});
-          }
-        } catch {
-          // ignore if extension context invalidated
-        }
       }
     );
 
@@ -856,11 +900,9 @@
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
     const activeNonIframe = isNonIframeFullscreen();
     if (!IS_TOP_FRAME) {
-      chrome.runtime
-        .sendMessage({ type: "FULLSCREEN_STATE", active: activeNonIframe })
-        .catch(() => {});
+      safeSendMessage({ type: "FULLSCREEN_STATE", active: activeNonIframe });
     } else if (fsEl && fsEl.tagName === "IFRAME" && state.active) {
-      chrome.runtime.sendMessage({ type: "ENSURE_TAB_INJECTED" }).catch(() => {});
+      safeSendMessage({ type: "ENSURE_TAB_INJECTED" });
     }
     syncMountAndVisibility(true);
     if (state.active && !state.hidden) {
@@ -921,7 +963,7 @@
         ensureDomCreated();
         loadPreferences();
         if (!IS_TOP_FRAME && isNonIframeFullscreen()) {
-          chrome.runtime.sendMessage({ type: "FULLSCREEN_STATE", active: true }).catch(() => {});
+          safeSendMessage({ type: "FULLSCREEN_STATE", active: true });
         }
         syncMountAndVisibility(true);
         renderOverlay(true);
@@ -941,7 +983,7 @@
         if (!state.active || !message.config) return;
         if (VALID_EN_MODES.includes(message.config.englishMode)) {
           state.prefs.englishMode = message.config.englishMode;
-          chrome.storage.local.set({ [PREFS_STORAGE_KEY]: state.prefs });
+          safeStorageSet({ [PREFS_STORAGE_KEY]: state.prefs });
           renderOverlay(false);
           wakeOverlayAndScheduleFade();
         }
@@ -1006,8 +1048,8 @@
     }
   });
 
-  chrome.runtime.sendMessage({ type: "GET_STATE" }, (resp) => {
-    if (chrome.runtime.lastError || !resp || !resp.ok || !resp.state) return;
+  safeSendMessage({ type: "GET_STATE" }, (resp) => {
+    if (!resp || !resp.ok || !resp.state) return;
     if (resp.state.isCapturing) {
       state.active = true;
       state.status = resp.state.status || state.status;
@@ -1022,7 +1064,7 @@
       ensureDomCreated();
       loadPreferences();
       if (!IS_TOP_FRAME && isNonIframeFullscreen()) {
-        chrome.runtime.sendMessage({ type: "FULLSCREEN_STATE", active: true }).catch(() => {});
+        safeSendMessage({ type: "FULLSCREEN_STATE", active: true });
       }
       syncMountAndVisibility(true);
       renderOverlay(true);
