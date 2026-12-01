@@ -44,7 +44,8 @@
   opacity: 0.14;
 }
 
-#ut-ext-root.ut-idle-faded:hover {
+#ut-ext-root.ut-idle-faded:hover,
+#ut-ext-root.ut-idle-faded.ut-hovered {
   opacity: 1;
   transition-duration: 140ms;
 }
@@ -105,6 +106,7 @@
 }
 
 #ut-ext-root:hover .ut-dock,
+#ut-ext-root.ut-hovered .ut-dock,
 #ut-ext-root:focus-within .ut-dock,
 #ut-ext-root.ut-dock-peek .ut-dock,
 #ut-ext-root.ut-dragging .ut-dock {
@@ -253,6 +255,7 @@
    ========================================================================== */
 .ut-card {
   position: relative;
+  width: 100%;
   border-radius: 13px;
   background: rgba(12, 16, 24, 0.44);
   backdrop-filter: blur(18px) saturate(140%);

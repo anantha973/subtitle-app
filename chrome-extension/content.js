@@ -186,6 +186,26 @@
     return fsEl;
   }
 
+  function needsTopLayerPopover() {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    return Boolean(fsEl && (fsEl.tagName === "VIDEO" || fsEl.shadowRoot));
+  }
+
+  function syncPopoverMode(el, usePopover, forceRepromote = false) {
+    if (!el) return;
+    if (!usePopover) {
+      dismissPopover(el);
+      if (el.hasAttribute("popover")) {
+        el.removeAttribute("popover");
+      }
+      return;
+    }
+    if (el.getAttribute("popover") !== "manual") {
+      el.setAttribute("popover", "manual");
+    }
+    promotePopover(el, forceRepromote);
+  }
+
   function promotePopover(el, forceRepromote = false) {
     if (!el || typeof el.showPopover !== "function") return;
     try {
@@ -392,10 +412,14 @@
       rootEl.classList.add("ut-custom-pos");
       rootEl.style.left = `${clamp(pos.leftPx, 12, maxLeft)}px`;
       rootEl.style.top = `${clamp(pos.topPx, 12, maxTop)}px`;
+      rootEl.style.bottom = "auto";
+      rootEl.style.transform = "none";
     } else {
       rootEl.classList.remove("ut-custom-pos");
       rootEl.style.left = "50%";
       rootEl.style.top = "";
+      rootEl.style.bottom = "";
+      rootEl.style.transform = "";
     }
     syncDockPlacement();
   }
@@ -432,17 +456,22 @@
 
     rootEl = document.createElement("div");
     rootEl.id = "ut-ext-root";
-    rootEl.setAttribute("popover", "manual");
     rootEl.className = "ut-invisible";
 
-    rootEl.addEventListener("mouseenter", () => {
-      state.hovered = true;
+    const setHovered = (hovered) => {
+      if (state.hovered === hovered) return;
+      state.hovered = hovered;
+      if (rootEl) {
+        rootEl.classList.toggle("ut-hovered", hovered);
+      }
       wakeOverlayAndScheduleFade();
+    };
+
+    rootEl.addEventListener("mouseenter", () => setHovered(true));
+    rootEl.addEventListener("pointermove", () => {
+      if (!state.hovered) setHovered(true);
     });
-    rootEl.addEventListener("mouseleave", () => {
-      state.hovered = false;
-      wakeOverlayAndScheduleFade();
-    });
+    rootEl.addEventListener("mouseleave", () => setHovered(false));
 
     // Detached Floating Hover Dock (sits ABOVE tile; occupies 0px inside tile at rest)
     dockEl = document.createElement("div");
@@ -521,6 +550,15 @@
       savePreferences({ autoFade: !state.prefs.autoFade });
     });
 
+    const centerBtn = makeBtn(
+      "Center",
+      "Reset tile position to bottom-center (Alt+R)",
+      "",
+      () => {
+        savePreferences({ position: null });
+      }
+    );
+
     const rewindBtn = makeBtn("-3s", "Rewind video 3 seconds", "", () => {
       requestVideoAction("rewind3");
     });
@@ -555,6 +593,7 @@
       enModeBtn,
       last3Btn,
       fadeBtn,
+      centerBtn,
       makeSep(),
       rewindBtn,
       playPauseBtn,
@@ -578,7 +617,6 @@
 
     restoreBtn = document.createElement("button");
     restoreBtn.id = "ut-ext-restore";
-    restoreBtn.setAttribute("popover", "manual");
     restoreBtn.type = "button";
     restoreBtn.className = "ut-invisible";
     restoreBtn.textContent = "Show Subtitles";
@@ -600,6 +638,7 @@
     const beginDrag = (ev) => {
       if (ev.button !== 0) return;
       if (ev.target && ev.target.closest("button")) return;
+      ev.stopPropagation();
 
       const rect = rootEl.getBoundingClientRect();
       dragging = true;
@@ -663,6 +702,9 @@
     };
 
     [cardEl, dockEl].forEach((el) => {
+      el.addEventListener("mousedown", (ev) => {
+        if (ev.button === 0) ev.stopPropagation();
+      });
       el.addEventListener("pointerdown", beginDrag);
       el.addEventListener("pointermove", moveDrag);
       el.addEventListener("pointerup", finishDrag);
@@ -679,6 +721,7 @@
     ensureDomCreated();
 
     const fsMount = getFullscreenMountElement();
+    const usePopover = needsTopLayerPopover();
     const mountParent = fsMount || document.documentElement || document.body;
     let moved = false;
     if (mountParent && rootEl.parentNode !== mountParent) {
@@ -694,23 +737,23 @@
 
     const visibleHere = shouldShowInThisFrame();
     if (!visibleHere) {
-      dismissPopover(rootEl);
-      dismissPopover(restoreBtn);
+      syncPopoverMode(rootEl, false);
+      syncPopoverMode(restoreBtn, false);
       rootEl.classList.add("ut-invisible");
       restoreBtn.classList.add("ut-invisible");
       return;
     }
 
     if (state.hidden) {
-      dismissPopover(rootEl);
+      syncPopoverMode(rootEl, false);
       rootEl.classList.add("ut-invisible");
       restoreBtn.classList.remove("ut-invisible");
-      promotePopover(restoreBtn, forceRepromote || moved);
+      syncPopoverMode(restoreBtn, usePopover, forceRepromote || moved);
     } else {
-      dismissPopover(restoreBtn);
+      syncPopoverMode(restoreBtn, false);
       rootEl.classList.remove("ut-invisible");
       restoreBtn.classList.add("ut-invisible");
-      promotePopover(rootEl, forceRepromote || moved);
+      syncPopoverMode(rootEl, usePopover, forceRepromote || moved);
       applyPosition();
       syncSmoothHeight(true);
     }
@@ -892,6 +935,14 @@
         syncMountAndVisibility();
       }
       savePreferences({ fontSize: clamp(state.prefs.fontSize - 2, 14, 40) });
+      peekDockBriefly(1200);
+    } else if (ev.code === "KeyR") {
+      ev.preventDefault();
+      if (state.hidden) {
+        state.hidden = false;
+        syncMountAndVisibility();
+      }
+      savePreferences({ position: null });
       peekDockBriefly(1200);
     }
   });
