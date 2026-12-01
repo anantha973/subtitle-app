@@ -321,6 +321,17 @@ async function stopSubtitles() {
   if (prevTabId !== null) {
     chrome.tabs.sendMessage(prevTabId, { type: "OVERLAY_REMOVE" }).catch(() => {});
   }
+  // Sweep all open tabs so orphaned overlays from a slept worker or tab switch are killed too
+  try {
+    const allTabs = await chrome.tabs.query({});
+    allTabs.forEach((tab) => {
+      if (typeof tab.id === "number" && tab.id !== prevTabId) {
+        chrome.tabs.sendMessage(tab.id, { type: "OVERLAY_REMOVE" }).catch(() => {});
+      }
+    });
+  } catch {
+    // ignore tab query errors
+  }
 
   session.isCapturing = false;
   session.activeTabId = null;

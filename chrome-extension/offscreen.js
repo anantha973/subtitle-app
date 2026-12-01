@@ -17,6 +17,7 @@ let sourceNode = null;
 let workletNode = null;
 let ws = null;
 let reconnectTimer = null;
+let keepaliveTimer = null;
 let isStopping = false;
 let isActive = false;
 
@@ -57,6 +58,30 @@ function clearReconnectTimer() {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
+}
+
+function clearKeepaliveTimer() {
+  if (keepaliveTimer !== null) {
+    clearInterval(keepaliveTimer);
+    keepaliveTimer = null;
+  }
+}
+
+function startKeepaliveTimer() {
+  clearKeepaliveTimer();
+  keepaliveTimer = setInterval(() => {
+    if (isStopping || !isActive) return;
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: "ping" }));
+      } catch {
+        // ignore
+      }
+    }
+  }, 15000);
 }
 
 function scheduleReconnect() {
@@ -173,6 +198,7 @@ async function cleanupPipeline() {
   isStopping = true;
   isActive = false;
   clearReconnectTimer();
+  clearKeepaliveTimer();
 
   if (ws) {
     try {
@@ -293,6 +319,7 @@ async function startCapture(streamId, config) {
   workletNode = worklet;
   isActive = true;
 
+  startKeepaliveTimer();
   connectWebSocket();
 }
 

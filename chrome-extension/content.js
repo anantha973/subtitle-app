@@ -158,6 +158,36 @@
     }
   }
 
+  function cleanupStaleDom() {
+    document.querySelectorAll("#ut-ext-root, #ut-ext-restore").forEach((el) => {
+      dismissPopover(el);
+      if (el.parentNode) {
+        el.parentNode.removeChild(el);
+      }
+    });
+  }
+
+  function destroyOverlayDom() {
+    clearFadeTimer();
+    if (dockPeekTimer !== null) {
+      clearTimeout(dockPeekTimer);
+      dockPeekTimer = null;
+    }
+    state.heightInitialized = false;
+    cleanupStaleDom();
+    rootEl = null;
+    dockEl = null;
+    cardEl = null;
+    heightClipEl = null;
+    linesEl = null;
+    fontSizeValEl = null;
+    enModeBtn = null;
+    last3Btn = null;
+    fadeBtn = null;
+    playPauseBtn = null;
+    restoreBtn = null;
+  }
+
   function shouldShowInThisFrame() {
     if (!state.active) return false;
     if (isNonIframeFullscreen()) return true;
@@ -347,7 +377,8 @@
   }
 
   function ensureDomCreated() {
-    if (rootEl) return;
+    if (rootEl && document.contains(rootEl)) return;
+    cleanupStaleDom();
 
     rootEl = document.createElement("div");
     rootEl.id = "ut-ext-root";
@@ -448,11 +479,30 @@
       requestVideoAction("toggle_play");
     });
 
-    const hideBtn = makeBtn("Hide", "Hide subtitle overlay (Alt+H)", "", () => {
+    const hideBtn = makeBtn("Hide", "Hide subtitle bar temporarily (Alt+H)", "", () => {
       state.hidden = true;
       clearFadeTimer();
       syncMountAndVisibility();
     });
+
+    const stopBtn = makeBtn(
+      "Stop",
+      "Stop capture & kill subtitle bar (transcript stays in Side Panel)",
+      "ut-stop-btn",
+      () => {
+        state.active = false;
+        state.hidden = false;
+        state.draft = null;
+        destroyOverlayDom();
+        try {
+          if (chrome.runtime && chrome.runtime.id) {
+            chrome.runtime.sendMessage({ type: "STOP_CAPTURE" }).catch(() => {});
+          }
+        } catch {
+          // ignore if extension context invalidated
+        }
+      }
+    );
 
     dockEl.append(
       gripEl,
@@ -464,7 +514,8 @@
       makeSep(),
       rewindBtn,
       playPauseBtn,
-      hideBtn
+      hideBtn,
+      stopBtn
     );
 
     // Sleek Airy Translucent Subtitle Tile (Zero dead header space!)
@@ -577,12 +628,7 @@
 
   function syncMountAndVisibility(forceRepromote = false) {
     if (!state.active) {
-      clearFadeTimer();
-      state.heightInitialized = false;
-      dismissPopover(rootEl);
-      dismissPopover(restoreBtn);
-      if (rootEl && rootEl.parentNode) rootEl.parentNode.removeChild(rootEl);
-      if (restoreBtn && restoreBtn.parentNode) restoreBtn.parentNode.removeChild(restoreBtn);
+      destroyOverlayDom();
       return;
     }
 
@@ -887,7 +933,7 @@
         state.active = false;
         state.hidden = false;
         state.draft = null;
-        syncMountAndVisibility();
+        destroyOverlayDom();
         break;
       }
 
